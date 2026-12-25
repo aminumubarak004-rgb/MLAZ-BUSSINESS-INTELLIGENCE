@@ -1,14 +1,19 @@
 "use server";
 
-import db from "@/lib/db";
+import db, { ensureSalesAndOrderColumns } from "@/lib/db";
 
 export async function getDashboardStatsAction(monthStr?: string) {
   try {
+    await ensureSalesAndOrderColumns();
     const monthFilter = monthStr ? `AND createdAt LIKE '${monthStr}%'` : "";
     const expenseDateFilter = monthStr ? `AND date LIKE '${monthStr}%'` : "";
     const rmDateFilter = monthStr ? `AND date LIKE '${monthStr}%'` : "";
 
-    const revenueRow: any = await db.prepare(`SELECT SUM(amount) as total FROM Sale WHERE status = 'Confirmed' ${monthFilter}`).get();
+    const revenueRow: any = await db
+      .prepare(
+        `SELECT SUM(COALESCE(amount, 0) + CASE WHEN deliveryMode = 'AGENCY' THEN 0 ELSE COALESCE(deliveryFee, 0) END) as total FROM Sale WHERE status = 'Confirmed' ${monthFilter}`
+      )
+      .get();
     const grossProfitRow: any = await db.prepare(`SELECT SUM(profit) as total FROM Sale WHERE status = 'Confirmed' ${monthFilter}`).get();
     const salesCountRow: any = await db.prepare(`SELECT COUNT(*) as total FROM Sale WHERE status = 'Confirmed' ${monthFilter}`).get();
     const pairsSoldRow: any = await db.prepare(`SELECT SUM(quantity) as total FROM Sale WHERE status = 'Confirmed' ${monthFilter}`).get();
@@ -37,9 +42,11 @@ export async function getDashboardStatsAction(monthStr?: string) {
 
     // Chart Data
     // 1. Revenue & Profit Trend (Monthly)
-    // We group by month (YYYY-MM) and sum amount and profit.
-    // For simplicity, we just pull all confirmed sales and group them in JS, or we can group in SQL.
-    const sales = await db.prepare(`SELECT amount, profit, quantity, productName, paymentMethod, createdAt FROM Sale WHERE status = 'Confirmed' ${monthFilter}`).all() as any[];
+    const sales = (await db
+      .prepare(
+        `SELECT amount, deliveryFee, deliveryMode, profit, quantity, productName, paymentMethod, createdAt FROM Sale WHERE status = 'Confirmed' ${monthFilter}`
+      )
+      .all()) as any[];
     
     const monthlyMap: Record<string, { revenue: number, profit: number }> = {};
     const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -57,8 +64,9 @@ export async function getDashboardStatsAction(monthStr?: string) {
       const date = new Date(sale.createdAt);
       const label = `${months[date.getMonth()]} '${date.getFullYear().toString().slice(-2)}`;
       if (monthlyMap[label] !== undefined) {
-        monthlyMap[label].revenue += (sale.amount || 0);
-        monthlyMap[label].profit += (sale.profit || 0);
+        const deliv = sale.deliveryMode === "AGENCY" ? 0 : Math.max(0, Number(sale.deliveryFee) || 0);
+        monthlyMap[label].revenue += (Number(sale.amount) || 0) + deliv;
+        monthlyMap[label].profit += (Number(sale.profit) || 0);
       }
     });
     
@@ -72,7 +80,7 @@ export async function getDashboardStatsAction(monthStr?: string) {
     const productSalesRows = await db.prepare(`
       SELECT productName as product, SUM(quantity) as sales
       FROM Sale
-      WHERE status = 'Confirmed' ${monthFilter}
+      WHERE status = 'Confirmed' AND quantity > 0 ${monthFilter}
       GROUP BY productName
       ORDER BY sales DESC
       LIMIT 5

@@ -40,6 +40,8 @@ export default function OrdersPage() {
     qty: 6,
     unitPrice: 0,
     discount: 0,
+    deliveryFee: 0,
+    deliveryMode: "INCOME" as "INCOME" | "AGENCY",
     applyVat: false,
     paymentStatus: "Partial" as "Unpaid" | "Partial" | "Paid",
     amountPaid: 0,
@@ -125,8 +127,10 @@ export default function OrdersPage() {
   const selectedVariantObj = flatVariants.find((v) => v.id === orderForm.variantId);
   const grossAmount = Math.max(0, (Number(orderForm.qty) || 1) * (Number(orderForm.unitPrice) || 0));
   const netAmount = Math.max(0, grossAmount - (Number(orderForm.discount) || 0));
-  const vatAmount = orderForm.applyVat ? Math.round(netAmount * 0.075 * 100) / 100 : 0;
-  const totalInvoice = Math.round((netAmount + vatAmount) * 100) / 100;
+  const effectiveDeliveryFee = Math.max(0, Number(orderForm.deliveryFee) || 0);
+  const deliveryIncomeContribution = orderForm.deliveryMode === "INCOME" ? effectiveDeliveryFee : 0;
+  const vatAmount = orderForm.applyVat ? Math.round((netAmount + deliveryIncomeContribution) * 0.075 * 100) / 100 : 0;
+  const totalInvoice = Math.round((netAmount + effectiveDeliveryFee + vatAmount) * 100) / 100;
   const effectivePaid =
     orderForm.paymentStatus === "Paid"
       ? totalInvoice
@@ -189,6 +193,8 @@ export default function OrdersPage() {
     formData.append("color", orderForm.color);
     formData.append("qty", String(orderForm.qty));
     formData.append("amount", String(grossAmount));
+    formData.append("deliveryFee", String(effectiveDeliveryFee));
+    formData.append("deliveryMode", orderForm.deliveryMode);
     formData.append("discount", String(Number(orderForm.discount) || 0));
     formData.append("vatAmount", String(vatAmount));
     formData.append("paymentStatus", orderForm.paymentStatus);
@@ -369,6 +375,11 @@ export default function OrdersPage() {
                   </td>
                   <td style={{ fontWeight: 700, color: "var(--color-text-primary)" }}>
                     <div>{formatNaira(o.totalInvoice ?? o.totalAmount)}</div>
+                    {o.deliveryFee > 0 && (
+                      <div style={{ fontSize: 11, color: "var(--color-accent)" }}>
+                        Incl. Delivery {formatNaira(o.deliveryFee)} ({o.deliveryMode === "AGENCY" ? "Escrow" : "Income"})
+                      </div>
+                    )}
                     {o.vatAmount > 0 && (
                       <div style={{ fontSize: 11, color: "var(--color-text-muted)" }}>Incl. VAT {formatNaira(o.vatAmount)}</div>
                     )}
@@ -461,6 +472,12 @@ export default function OrdersPage() {
                   {selectedOrder.productName} ({selectedOrder.size} {selectedOrder.color}) × {selectedOrder.quantity} pcs — Net: {formatNaira(selectedOrder.totalAmount)}
                 </li>
               </ul>
+              {selectedOrder.deliveryFee > 0 && (
+                <div>
+                  <strong>Delivery Fee ({selectedOrder.deliveryMode === "AGENCY" ? "Escrow Liability" : "Logistics Income"}):</strong>{" "}
+                  {formatNaira(selectedOrder.deliveryFee)}
+                </div>
+              )}
               {selectedOrder.discount > 0 && <div><strong>Trade Discount:</strong> {formatNaira(selectedOrder.discount)}</div>}
               {selectedOrder.vatAmount > 0 && <div><strong>Output VAT (7.5%):</strong> {formatNaira(selectedOrder.vatAmount)}</div>}
               <div><strong>Total Invoice:</strong> <strong>{formatNaira(selectedOrder.totalInvoice ?? selectedOrder.totalAmount)}</strong></div>
@@ -696,6 +713,32 @@ export default function OrdersPage() {
                 </div>
               </div>
 
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, background: "var(--color-surface-warm)", padding: 10, borderRadius: 8 }}>
+                <div>
+                  <label className="label">Customer Delivery Fee (₦)</label>
+                  <input
+                    className="input"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    placeholder="0"
+                    value={orderForm.deliveryFee || ""}
+                    onChange={(e) => setOrderForm({ ...orderForm, deliveryFee: Math.max(0, parseFloat(e.target.value) || 0) })}
+                  />
+                </div>
+                <div>
+                  <label className="label">Delivery Treatment</label>
+                  <select
+                    className="select"
+                    value={orderForm.deliveryMode}
+                    onChange={(e) => setOrderForm({ ...orderForm, deliveryMode: e.target.value as any })}
+                  >
+                    <option value="INCOME">Principal (Delivery Income)</option>
+                    <option value="AGENCY">Agent Escrow (3rd-Party Rider)</option>
+                  </select>
+                </div>
+              </div>
+
               <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12.5, cursor: "pointer" }}>
                 <input
                   type="checkbox"
@@ -799,6 +842,12 @@ export default function OrdersPage() {
                   <span>Net Order Value:</span>
                   <strong>{formatNaira(netAmount)}</strong>
                 </div>
+                {effectiveDeliveryFee > 0 && (
+                  <div style={{ display: "flex", justifyContent: "space-between" }}>
+                    <span>Delivery Fee ({orderForm.deliveryMode === "AGENCY" ? "Escrow" : "Income"}):</span>
+                    <strong>{formatNaira(effectiveDeliveryFee)}</strong>
+                  </div>
+                )}
                 {vatAmount > 0 && (
                   <div style={{ display: "flex", justifyContent: "space-between" }}>
                     <span>Output VAT (7.5%):</span>

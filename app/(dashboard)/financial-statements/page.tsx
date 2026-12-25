@@ -856,7 +856,13 @@ export default function FinancialStatementsPage() {
                       </td>
                     </tr>
                     <tr>
-                      <td style={{ paddingLeft: 28 }}>Trade payables &amp; accrued expenses</td>
+                      <td style={{ paddingLeft: 28 }}>
+                        Trade payables &amp; accrued expenses
+                        <div style={{ fontSize: 11.5, color: "var(--color-text-muted)" }}>
+                          Suppliers: {fmt(sofp.currentLiabilities.tradePayables)} • Accrued Expenses:{" "}
+                          {fmt(sofp.currentLiabilities.accruedExpenses)}
+                        </div>
+                      </td>
                       <td style={{ textAlign: "center" }}>
                         <button className="badge-accent" style={{ border: "none", cursor: "pointer" }} onClick={jumpToNote}>
                           9
@@ -871,6 +877,21 @@ export default function FinancialStatementsPage() {
                         </td>
                       )}
                     </tr>
+                    {(sofp.currentLiabilities.customerDeliveryEscrow > 0 ||
+                      (comp?.currentLiabilities?.customerDeliveryEscrow || 0) > 0) && (
+                      <tr>
+                        <td style={{ paddingLeft: 28 }}>Customer delivery escrow payable (3rd-party courier — IAS 1.32)</td>
+                        <td style={{ textAlign: "center" }}>
+                          <button className="badge-accent" style={{ border: "none", cursor: "pointer" }} onClick={jumpToNote}>
+                            9
+                          </button>
+                        </td>
+                        <td style={{ textAlign: "right" }}>{fmt(sofp.currentLiabilities.customerDeliveryEscrow || 0)}</td>
+                        {comp && (
+                          <td style={{ textAlign: "right" }}>{fmt(comp.currentLiabilities.customerDeliveryEscrow || 0)}</td>
+                        )}
+                      </tr>
+                    )}
                     <tr>
                       <td style={{ paddingLeft: 28 }}>Contract liabilities (Customer advance deposits — IFRS 15)</td>
                       <td style={{ textAlign: "center" }}>
@@ -1031,6 +1052,17 @@ export default function FinancialStatementsPage() {
                             {fmt(sopl.revenueByChannel.Wholesale?.netRevenue || 0)}
                           </td>
                         </tr>
+                        {(sopl.deliveryIncome || 0) > 0 && (
+                          <tr>
+                            <td style={{ paddingLeft: 28, fontSize: 12.5, color: "var(--color-text-secondary)" }}>
+                              — Delivery &amp; Logistics Fee Income (IFRS 15 Principal — Gross, not netted vs courier cost)
+                            </td>
+                            <td></td>
+                            <td style={{ textAlign: "right", fontSize: 12.5, color: "var(--color-text-secondary)" }}>
+                              {fmt(sopl.deliveryIncome || 0)}
+                            </td>
+                          </tr>
+                        )}
                       </>
                     )}
                     <tr>
@@ -1913,6 +1945,20 @@ export default function FinancialStatementsPage() {
                             </tr>
                           );
                         })}
+                        {(sopl.deliveryIncome || 0) > 0 && (
+                          <tr>
+                            <td style={{ fontWeight: 700 }}>Delivery &amp; Logistics Income (IFRS 15 Principal)</td>
+                            <td style={{ textAlign: "right" }}>—</td>
+                            <td style={{ textAlign: "right" }}>—</td>
+                            <td style={{ textAlign: "right" }}>{fmt(sopl.deliveryIncome)}</td>
+                            <td style={{ textAlign: "right" }}>{fmt(0)}</td>
+                            <td style={{ textAlign: "right", fontWeight: 700 }}>{fmt(sopl.deliveryIncome)}</td>
+                            <td style={{ textAlign: "right" }}>{fmt(0)}</td>
+                            <td style={{ textAlign: "right", fontWeight: 700, color: "var(--color-success)" }}>
+                              {fmt(sopl.deliveryIncome)}
+                            </td>
+                          </tr>
+                        )}
                         <tr style={{ fontWeight: 800, background: "var(--color-surface)" }}>
                           <td>Total Revenue</td>
                           <td style={{ textAlign: "right" }}>

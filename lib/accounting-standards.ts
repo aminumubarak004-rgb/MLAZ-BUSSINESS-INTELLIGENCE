@@ -32,6 +32,8 @@ export type FinancialEntryType =
   | "TRADE_PAYABLE_SETTLEMENT"
   | "ACCRUED_EXPENSE"
   | "CUSTOMER_DEPOSIT"
+  | "DELIVERY_ESCROW_COLLECTED"
+  | "DELIVERY_ESCROW_PAID"
   | "SHORT_TERM_LOAN"
   | "SHORT_TERM_LOAN_REPAYMENT"
   | "STATUTORY_PAYABLE"
@@ -252,6 +254,22 @@ export const FINANCIAL_ENTRY_TYPES: EntryTypeDefinition[] = [
     cashFlowCategory: "Operating",
     standardRef: "IFRS 15.105",
     hint: "Upfront cash deposits received from wholesale/custom footwear buyers prior to delivery.",
+  },
+  {
+    code: "DELIVERY_ESCROW_COLLECTED",
+    label: "Customer Delivery Fee Held for 3rd-Party Rider (Escrow)",
+    section: "CURRENT_LIABILITY",
+    cashFlowCategory: "Operating",
+    standardRef: "IFRS 15.B34 / IAS 1.32",
+    hint: "Standalone pass-through courier fare collected on behalf of a 3rd-party dispatch rider (liability, not revenue).",
+  },
+  {
+    code: "DELIVERY_ESCROW_PAID",
+    label: "Remittance of Customer Delivery Escrow to Dispatch Rider",
+    section: "CURRENT_LIABILITY",
+    cashFlowCategory: "Operating",
+    standardRef: "IFRS 15.B34 / IAS 1.32",
+    hint: "Cash paid out of held delivery escrow to a 3rd-party courier (reduces escrow liability without hitting P&L expense).",
   },
   {
     code: "SHORT_TERM_LOAN",
@@ -738,6 +756,8 @@ interface CumulativeSnapshot {
   // Income / Expense cumulative
   grossRevenue: number;
   salesDiscounts: number;
+  productNetRevenue: number;
+  deliveryIncome: number;
   netRevenue: number;
   cogsFinishedGoods: number;
   factoryOverhead: number;
@@ -794,8 +814,15 @@ interface CumulativeSnapshot {
   deferredTaxLiability: number;
 
   tradePayables: number;
+  rawMaterialPayables: number;
+  factoryExpensePayables: number;
   accruedExpenses: number;
+  operatingExpensePayables: number;
+  financeExpensePayables: number;
   customerDeposits: number;
+  deliveryEscrowCollected: number;
+  deliveryEscrowPaid: number;
+  deliveryEscrowLiability: number;
   shortTermLoans: number;
   statutoryPayables: number;
   salesVatOutput: number;
@@ -817,6 +844,8 @@ function buildSnapshotAtCutoff(inputs: RawFinancialInputs, cutoff: Date | null, 
     return {
       grossRevenue: 0,
       salesDiscounts: 0,
+      productNetRevenue: 0,
+      deliveryIncome: 0,
       netRevenue: 0,
       cogsFinishedGoods: 0,
       factoryOverhead: 0,
@@ -865,8 +894,15 @@ function buildSnapshotAtCutoff(inputs: RawFinancialInputs, cutoff: Date | null, 
       convertibleAndRedeemableLiab: 0,
       deferredTaxLiability: 0,
       tradePayables: 0,
+      rawMaterialPayables: 0,
+      factoryExpensePayables: 0,
       accruedExpenses: 0,
+      operatingExpensePayables: 0,
+      financeExpensePayables: 0,
       customerDeposits: 0,
+      deliveryEscrowCollected: 0,
+      deliveryEscrowPaid: 0,
+      deliveryEscrowLiability: 0,
       shortTermLoans: 0,
       statutoryPayables: 0,
       salesVatOutput: 0,
@@ -881,21 +917,35 @@ function buildSnapshotAtCutoff(inputs: RawFinancialInputs, cutoff: Date | null, 
     };
   }
 
-  // 1. Sales up to cutoff (IFRS 15 Revenue, Trade Receivables IFRS 9, Output VAT FIRS)
+  // 1. Sales up to cutoff (IFRS 15 Revenue + Delivery Income, Trade Receivables IFRS 9, Output VAT FIRS)
   const validSales = inputs.sales.filter((s) => s.status !== "Cancelled");
   const salesUpTo = validSales.filter((s) => !s.createdAt || new Date(s.createdAt) <= cutoff);
   const salesAfter = validSales.filter((s) => s.createdAt && new Date(s.createdAt) > cutoff);
 
-  const netRevenue = roundCurrency(salesUpTo.reduce((sum, s) => sum + (Number(s.amount) || 0), 0));
+  const productNetRevenue = roundCurrency(salesUpTo.reduce((sum, s) => sum + (Number(s.amount) || 0), 0));
+  const deliveryIncome = roundCurrency(
+    salesUpTo
+      .filter((s) => s.deliveryMode !== "AGENCY")
+      .reduce((sum, s) => sum + Math.max(0, Number(s.deliveryFee) || 0), 0)
+  );
+  const deliveryEscrowFromSales = roundCurrency(
+    salesUpTo
+      .filter((s) => s.deliveryMode === "AGENCY")
+      .reduce((sum, s) => sum + Math.max(0, Number(s.deliveryFee) || 0), 0)
+  );
+  const netRevenue = roundCurrency(productNetRevenue + deliveryIncome);
   const salesDiscounts = roundCurrency(salesUpTo.reduce((sum, s) => sum + (Number(s.discount) || 0), 0));
   const grossRevenue = roundCurrency(netRevenue + salesDiscounts);
   const cogsFinishedGoods = roundCurrency(salesUpTo.reduce((sum, s) => sum + (Number(s.costPrice) || 0), 0));
   const salesVatOutput = roundCurrency(salesUpTo.reduce((sum, s) => sum + Math.max(0, Number(s.vatAmount) || 0), 0));
 
-  // Unpaid invoice balances (Credit/Partial Wholesale & Pending Sales) = Trade Receivables (IFRS 15.108 / IFRS 9)
+  // Unpaid invoice balances (Credit/Partial Wholesale, Retail & Delivery Sales) = Trade Receivables (IFRS 15.108 / IFRS 9)
   const tradeReceivablesSales = roundCurrency(
     salesUpTo.reduce((sum, s) => {
-      const totalInvoice = (Number(s.amount) || 0) + Math.max(0, Number(s.vatAmount) || 0);
+      const totalInvoice =
+        (Number(s.amount) || 0) +
+        Math.max(0, Number(s.deliveryFee) || 0) +
+        Math.max(0, Number(s.vatAmount) || 0);
       const paid =
         s.amountPaid !== null && s.amountPaid !== undefined
           ? Math.min(totalInvoice, Math.max(0, Number(s.amountPaid) || 0))
@@ -924,29 +974,52 @@ function buildSnapshotAtCutoff(inputs: RawFinancialInputs, cutoff: Date | null, 
       .reduce((sum, o) => sum + Math.max(0, Number(o.amountPaid) || 0), 0)
   );
 
-  // 2. Expenses up to cutoff
+  const computeRowUnpaid = (totalAmt: number, rawAmountPaid: any, rawPaymentStatus: any) => {
+    const cleanTotal = Math.max(0, Number(totalAmt) || 0);
+    const paid =
+      rawAmountPaid !== null && rawAmountPaid !== undefined
+        ? Math.min(cleanTotal, Math.max(0, Number(rawAmountPaid) || 0))
+        : rawPaymentStatus === "Credit" || rawPaymentStatus === "Unpaid"
+        ? 0
+        : cleanTotal;
+    return Math.max(0, roundCurrency(cleanTotal - paid));
+  };
+
+  // 2. Expenses up to cutoff (Accrual basis IAS 1.27 + Credit/Accrued Expense Payables)
   const expensesUpTo = inputs.expenses.filter((e) => !e.date || new Date(e.date) <= cutoff);
-  const factoryOverhead = roundCurrency(
-    expensesUpTo.filter((e) => e.type === "Factory Overhead").reduce((sum, e) => sum + (Number(e.amount) || 0), 0)
+  const factoryOverheadExpenses = expensesUpTo.filter((e) => e.type === "Factory Overhead");
+  const financeCostExpensesList = expensesUpTo.filter(
+    (e) => e.type === "Finance Cost" || e.category === "Interest / Bank Charges" || e.category === "Finance Cost"
   );
-  const financeCosts = roundCurrency(
-    expensesUpTo
-      .filter((e) => e.type === "Finance Cost" || e.category === "Interest / Bank Charges" || e.category === "Finance Cost")
-      .reduce((sum, e) => sum + (Number(e.amount) || 0), 0)
-  );
-  const operatingExpenses = roundCurrency(
-    expensesUpTo
-      .filter(
-        (e) =>
-          e.type !== "Factory Overhead" &&
-          e.type !== "Finance Cost" &&
-          e.category !== "Interest / Bank Charges" &&
-          e.category !== "Finance Cost"
-      )
-      .reduce((sum, e) => sum + (Number(e.amount) || 0), 0)
+  const operatingExpensesList = expensesUpTo.filter(
+    (e) =>
+      e.type !== "Factory Overhead" &&
+      e.type !== "Finance Cost" &&
+      e.category !== "Interest / Bank Charges" &&
+      e.category !== "Finance Cost"
   );
 
-  // 3. Inventories (IAS 2: Raw Materials, Work-in-Progress, Finished Goods)
+  const factoryOverhead = roundCurrency(
+    factoryOverheadExpenses.reduce((sum, e) => sum + (Number(e.amount) || 0), 0)
+  );
+  const financeCosts = roundCurrency(
+    financeCostExpensesList.reduce((sum, e) => sum + (Number(e.amount) || 0), 0)
+  );
+  const operatingExpenses = roundCurrency(
+    operatingExpensesList.reduce((sum, e) => sum + (Number(e.amount) || 0), 0)
+  );
+
+  const factoryExpensePayables = roundCurrency(
+    factoryOverheadExpenses.reduce((sum, e) => sum + computeRowUnpaid(e.amount, e.amountPaid, e.paymentStatus), 0)
+  );
+  const financeExpensePayables = roundCurrency(
+    financeCostExpensesList.reduce((sum, e) => sum + computeRowUnpaid(e.amount, e.amountPaid, e.paymentStatus), 0)
+  );
+  const operatingExpensePayables = roundCurrency(
+    operatingExpensesList.reduce((sum, e) => sum + computeRowUnpaid(e.amount, e.amountPaid, e.paymentStatus), 0)
+  );
+
+  // 3. Inventories (IAS 2: Raw Materials, Work-in-Progress, Finished Goods) & Supplier Payables
   const liveFinishedGoods = inputs.products.reduce((acc, p) => {
     if (p.status === "Inactive") return acc;
     if (Array.isArray(p.variants) && p.variants.length > 0) {
@@ -962,10 +1035,18 @@ function buildSnapshotAtCutoff(inputs: RawFinancialInputs, cutoff: Date | null, 
 
   const inventoryFinishedGoods = roundCurrency(Math.max(0, liveFinishedGoods + cogsAfterCutoff - prodCompletedAfterCutoff));
 
+  const rawMaterialsUpTo = inputs.rawMaterials.filter((m) => !m.date || new Date(m.date) <= cutoff);
   const inventoryRawMaterials = roundCurrency(
-    inputs.rawMaterials
-      .filter((m) => !m.date || new Date(m.date) <= cutoff)
-      .reduce((sum, m) => sum + Math.max(0, Number(m.quantity) || 0) * Math.max(0, Number(m.costPerUnit) || 0), 0)
+    rawMaterialsUpTo.reduce(
+      (sum, m) => sum + Math.max(0, Number(m.quantity) || 0) * Math.max(0, Number(m.costPerUnit) || 0),
+      0
+    )
+  );
+  const rawMaterialPayables = roundCurrency(
+    rawMaterialsUpTo.reduce((sum, m) => {
+      const totalPurchase = Math.max(0, Number(m.quantity) || 0) * Math.max(0, Number(m.costPerUnit) || 0);
+      return sum + computeRowUnpaid(totalPurchase, m.amountPaid, m.paymentStatus);
+    }, 0)
   );
 
   const inventoryWIP = roundCurrency(
@@ -1094,9 +1175,19 @@ function buildSnapshotAtCutoff(inputs: RawFinancialInputs, cutoff: Date | null, 
   const deferredGrants = roundCurrency(deferredGrantReceived - grantAmortised);
   const deferredTaxLiability = sumByType("DEFERRED_TAX_LIABILITY");
 
-  const tradePayables = roundCurrency(sumByType("TRADE_PAYABLE") - sumByType("TRADE_PAYABLE_SETTLEMENT"));
-  const accruedExpenses = sumByType("ACCRUED_EXPENSE");
+  const tradePayables = roundCurrency(
+    rawMaterialPayables +
+      factoryExpensePayables +
+      sumByType("TRADE_PAYABLE") -
+      sumByType("TRADE_PAYABLE_SETTLEMENT")
+  );
+  const accruedExpenses = roundCurrency(
+    operatingExpensePayables + financeExpensePayables + sumByType("ACCRUED_EXPENSE")
+  );
   const customerDeposits = roundCurrency(sumByType("CUSTOMER_DEPOSIT") + orderDeposits);
+  const deliveryEscrowCollected = roundCurrency(deliveryEscrowFromSales + sumByType("DELIVERY_ESCROW_COLLECTED"));
+  const deliveryEscrowPaid = sumByType("DELIVERY_ESCROW_PAID");
+  const deliveryEscrowLiability = roundCurrency(deliveryEscrowCollected - deliveryEscrowPaid);
   const shortTermLoans = roundCurrency(sumByType("SHORT_TERM_LOAN") - sumByType("SHORT_TERM_LOAN_REPAYMENT"));
   const statutoryPayables = roundCurrency(sumByType("STATUTORY_PAYABLE") - sumByType("STATUTORY_REMITTANCE") + salesVatOutput);
 
@@ -1114,6 +1205,8 @@ function buildSnapshotAtCutoff(inputs: RawFinancialInputs, cutoff: Date | null, 
   return {
     grossRevenue,
     salesDiscounts,
+    productNetRevenue,
+    deliveryIncome,
     netRevenue,
     cogsFinishedGoods,
     factoryOverhead,
@@ -1162,8 +1255,15 @@ function buildSnapshotAtCutoff(inputs: RawFinancialInputs, cutoff: Date | null, 
     convertibleAndRedeemableLiab,
     deferredTaxLiability,
     tradePayables,
+    rawMaterialPayables,
+    factoryExpensePayables,
     accruedExpenses,
+    operatingExpensePayables,
+    financeExpensePayables,
     customerDeposits,
+    deliveryEscrowCollected,
+    deliveryEscrowPaid,
+    deliveryEscrowLiability,
     shortTermLoans,
     statutoryPayables,
     salesVatOutput,
@@ -1183,7 +1283,7 @@ function deriveBalanceSheetFromSnapshot(snap: CumulativeSnapshot, cumulativeCurr
   // Cash = PBT - TaxPaid + Dep - DisposalGain - Inv - Rec - Prep + WorkingCapLiab - CashCapEx + DisposalCashProceeds + EquityCashIn - Dividends + NetCashLoans
   const workingCapitalAssets = roundCurrency(snap.totalInventories + snap.tradeReceivablesSales + snap.otherReceivables + snap.prepayments);
   const workingCapitalLiabilities = roundCurrency(
-    snap.tradePayables + snap.accruedExpenses + snap.customerDeposits + snap.statutoryPayables
+    snap.tradePayables + snap.accruedExpenses + snap.customerDeposits + snap.deliveryEscrowLiability + snap.statutoryPayables
   );
   const equityCashIn = roundCurrency(
     snap.shareCapital +
@@ -1233,6 +1333,9 @@ function deriveBalanceSheetFromSnapshot(snap: CumulativeSnapshot, cumulativeCurr
   const statutoryPayablesLiab = snap.statutoryPayables >= 0 ? snap.statutoryPayables : 0;
   const statutoryCreditAsset = snap.statutoryPayables < 0 ? Math.abs(snap.statutoryPayables) : 0;
 
+  const deliveryEscrowLiab = snap.deliveryEscrowLiability >= 0 ? snap.deliveryEscrowLiability : 0;
+  const deliveryEscrowOverpaymentAsset = snap.deliveryEscrowLiability < 0 ? Math.abs(snap.deliveryEscrowLiability) : 0;
+
   const longTermBorrowingsLiab = Math.max(0, roundCurrency(snap.longTermLoans + snap.assetCreditFinancing));
   const longTermLoanOverpaymentAsset = snap.longTermLoans + snap.assetCreditFinancing < 0 ? Math.abs(snap.longTermLoans + snap.assetCreditFinancing) : 0;
 
@@ -1252,6 +1355,7 @@ function deriveBalanceSheetFromSnapshot(snap: CumulativeSnapshot, cumulativeCurr
       snap.disposalReceivables +
       supplierAdvanceAsset +
       statutoryCreditAsset +
+      deliveryEscrowOverpaymentAsset +
       longTermLoanOverpaymentAsset +
       shortTermLoanOverpaymentAsset +
       deferredGrantOverAmortisedAsset +
@@ -1292,6 +1396,7 @@ function deriveBalanceSheetFromSnapshot(snap: CumulativeSnapshot, cumulativeCurr
     tradePayablesLiab +
       accruedAndOtherPayables +
       snap.customerDeposits +
+      deliveryEscrowLiab +
       statutoryPayablesLiab +
       shortTermBorrowingsLiab +
       bankOverdraftLiability +
@@ -1349,9 +1454,13 @@ function deriveBalanceSheetFromSnapshot(snap: CumulativeSnapshot, cumulativeCurr
     },
     currentLiabilities: {
       tradePayables: tradePayablesLiab,
+      rawMaterialPayables: snap.rawMaterialPayables,
+      factoryExpensePayables: snap.factoryExpensePayables,
       accruedExpenses: accruedAndOtherPayables,
+      operatingAndFinanceExpensePayables: roundCurrency(snap.operatingExpensePayables + snap.financeExpensePayables),
       assetVendorPayables: snap.assetVendorPayable,
       contractLiabilities: snap.customerDeposits,
+      customerDeliveryEscrow: deliveryEscrowLiab,
       statutoryPayables: statutoryPayablesLiab,
       shortTermBorrowings: shortTermBorrowingsLiab,
       bankOverdraft: bankOverdraftLiability,
@@ -1396,6 +1505,8 @@ export function generateFinancialStatements(inputs: RawFinancialInputs, startDat
   // Period Income Statement (IAS 1)
   const grossRevenue = roundCurrency(closeSnap.grossRevenue - openSnap.grossRevenue);
   const salesDiscounts = roundCurrency(closeSnap.salesDiscounts - openSnap.salesDiscounts);
+  const productNetRevenue = roundCurrency(closeSnap.productNetRevenue - openSnap.productNetRevenue);
+  const deliveryIncome = roundCurrency(closeSnap.deliveryIncome - openSnap.deliveryIncome);
   const revenue = roundCurrency(closeSnap.netRevenue - openSnap.netRevenue);
 
   const cogsFinishedGoods = roundCurrency(closeSnap.cogsFinishedGoods - openSnap.cogsFinishedGoods);
@@ -1482,23 +1593,27 @@ export function generateFinancialStatements(inputs: RawFinancialInputs, startDat
     Wholesale: { ordersCount: 0, units: 0, grossRevenue: 0, discounts: 0, netRevenue: 0, cogs: 0, grossProfit: 0 },
   };
   for (const s of periodSalesList) {
-    const prod = s.productName || "Footwear Products";
-    if (!revenueByProduct[prod]) revenueByProduct[prod] = { qty: 0, revenue: 0, cogs: 0 };
-    revenueByProduct[prod].qty += Number(s.quantity) || 0;
-    revenueByProduct[prod].revenue = roundCurrency(revenueByProduct[prod].revenue + (Number(s.amount) || 0));
-    revenueByProduct[prod].cogs = roundCurrency(revenueByProduct[prod].cogs + (Number(s.costPrice) || 0));
-
-    const ch: "Retail" | "Wholesale" = s.saleType === "Wholesale" ? "Wholesale" : "Retail";
     const sNet = Number(s.amount) || 0;
+    const sQty = Number(s.quantity) || 0;
     const sDisc = Number(s.discount) || 0;
     const sCogs = Number(s.costPrice) || 0;
-    revenueByChannel[ch].ordersCount += 1;
-    revenueByChannel[ch].units += Number(s.quantity) || 0;
-    revenueByChannel[ch].grossRevenue = roundCurrency(revenueByChannel[ch].grossRevenue + sNet + sDisc);
-    revenueByChannel[ch].discounts = roundCurrency(revenueByChannel[ch].discounts + sDisc);
-    revenueByChannel[ch].netRevenue = roundCurrency(revenueByChannel[ch].netRevenue + sNet);
-    revenueByChannel[ch].cogs = roundCurrency(revenueByChannel[ch].cogs + sCogs);
-    revenueByChannel[ch].grossProfit = roundCurrency(revenueByChannel[ch].netRevenue - revenueByChannel[ch].cogs);
+
+    if (sNet > 0 || sQty > 0) {
+      const prod = s.productName || "Footwear Products";
+      if (!revenueByProduct[prod]) revenueByProduct[prod] = { qty: 0, revenue: 0, cogs: 0 };
+      revenueByProduct[prod].qty += sQty;
+      revenueByProduct[prod].revenue = roundCurrency(revenueByProduct[prod].revenue + sNet);
+      revenueByProduct[prod].cogs = roundCurrency(revenueByProduct[prod].cogs + sCogs);
+
+      const ch: "Retail" | "Wholesale" = s.saleType === "Wholesale" ? "Wholesale" : "Retail";
+      revenueByChannel[ch].ordersCount += 1;
+      revenueByChannel[ch].units += sQty;
+      revenueByChannel[ch].grossRevenue = roundCurrency(revenueByChannel[ch].grossRevenue + sNet + sDisc);
+      revenueByChannel[ch].discounts = roundCurrency(revenueByChannel[ch].discounts + sDisc);
+      revenueByChannel[ch].netRevenue = roundCurrency(revenueByChannel[ch].netRevenue + sNet);
+      revenueByChannel[ch].cogs = roundCurrency(revenueByChannel[ch].cogs + sCogs);
+      revenueByChannel[ch].grossProfit = roundCurrency(revenueByChannel[ch].netRevenue - revenueByChannel[ch].cogs);
+    }
   }
 
   // Opening & Closing Statement of Financial Position (IAS 1)
@@ -1569,8 +1684,13 @@ export function generateFinancialStatements(inputs: RawFinancialInputs, startDat
     closeSnap.tradePayables +
       closeSnap.accruedExpenses +
       closeSnap.customerDeposits +
+      closeSnap.deliveryEscrowLiability +
       closeSnap.statutoryPayables -
-      (openSnap.tradePayables + openSnap.accruedExpenses + openSnap.customerDeposits + openSnap.statutoryPayables)
+      (openSnap.tradePayables +
+        openSnap.accruedExpenses +
+        openSnap.customerDeposits +
+        openSnap.deliveryEscrowLiability +
+        openSnap.statutoryPayables)
   );
 
   const operatingCashBeforeWorkingCapital = roundCurrency(
@@ -1590,12 +1710,16 @@ export function generateFinancialStatements(inputs: RawFinancialInputs, startDat
   const periodSalesVatOutput = roundCurrency(closeSnap.salesVatOutput - openSnap.salesVatOutput);
   const closeManualStatutory = roundCurrency(closeSnap.statutoryPayables - closeSnap.salesVatOutput);
   const openManualStatutory = roundCurrency(openSnap.statutoryPayables - openSnap.salesVatOutput);
+  const periodDeliveryEscrowCollected = roundCurrency(closeSnap.deliveryEscrowCollected - openSnap.deliveryEscrowCollected);
+  const periodDeliveryEscrowPaid = roundCurrency(closeSnap.deliveryEscrowPaid - openSnap.deliveryEscrowPaid);
+  const periodFinanceExpensePayablesDelta = roundCurrency(closeSnap.financeExpensePayables - openSnap.financeExpensePayables);
 
   const cashReceiptsFromCustomers = roundCurrency(
     revenue +
       periodSalesVatOutput -
       (closeSnap.tradeReceivablesSales - openSnap.tradeReceivablesSales) +
-      (closeSnap.customerDeposits - openSnap.customerDeposits)
+      (closeSnap.customerDeposits - openSnap.customerDeposits) +
+      periodDeliveryEscrowCollected
   );
   const cashReceiptsFromGrants = grantIncomeCash;
   const cashPaidToSuppliersAndProduction = roundCurrency(
@@ -1605,12 +1729,13 @@ export function generateFinancialStatements(inputs: RawFinancialInputs, startDat
     -(
       operatingExpenses +
       financeCosts +
+      periodDeliveryEscrowPaid +
       (closeSnap.prepayments - openSnap.prepayments) +
       (closeSnap.otherReceivables - openSnap.otherReceivables) -
       (closeSnap.accruedExpenses + closeManualStatutory - (openSnap.accruedExpenses + openManualStatutory))
     )
   );
-  const cashPaidForFinanceCosts = roundCurrency(-financeCosts);
+  const cashPaidForFinanceCosts = roundCurrency(-(financeCosts - periodFinanceExpensePayablesDelta));
   const cashPaidForOperatingOnly = roundCurrency(cashPaidForOperatingAndFinance - cashPaidForFinanceCosts);
 
   // Investing Activities (IAS 7.16)
@@ -1801,6 +1926,8 @@ export function generateFinancialStatements(inputs: RawFinancialInputs, startDat
     incomeStatement: {
       grossRevenue,
       salesDiscounts,
+      productNetRevenue,
+      deliveryIncome,
       revenue,
       cogsFinishedGoods,
       factoryOverhead,
@@ -1892,7 +2019,7 @@ export function generateFinancialStatements(inputs: RawFinancialInputs, startDat
         closingLongTermBorrowings: closingPosition.nonCurrentLiabilities.longTermBorrowings,
         closingShortTermBorrowings: closingPosition.currentLiabilities.shortTermBorrowings,
         loanOverpaymentAdvance,
-        financeCostsPaid: financeCosts,
+        financeCostsPaid: roundCurrency(-cashPaidForFinanceCosts),
         loanEntries,
         financeCostExpenses,
       },

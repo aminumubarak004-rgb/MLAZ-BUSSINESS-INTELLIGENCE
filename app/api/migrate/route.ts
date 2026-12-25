@@ -52,14 +52,15 @@ export async function GET() {
     }
   }
 
-  // Also initialize full schema, financial tables, and product/sales/order columns
+  // Also initialize full schema, financial tables, and product/sales/order/purchase/expense columns
   try {
-    const { initDb, ensureFinancialTables, ensureProductColumns, ensureSalesAndOrderColumns } = await import('@/lib/db');
+    const { initDb, ensureFinancialTables, ensureProductColumns, ensureSalesAndOrderColumns, ensurePurchaseAndExpenseColumns } = await import('@/lib/db');
     await initDb();
     await ensureFinancialTables();
     await ensureProductColumns();
     await ensureSalesAndOrderColumns();
-    results.push({ task: 'initDb, ensureFinancialTables, ensureProductColumns & ensureSalesAndOrderColumns', status: 'Success' });
+    await ensurePurchaseAndExpenseColumns();
+    results.push({ task: 'initDb, ensureFinancialTables, ensureProductColumns, ensureSalesAndOrderColumns & ensurePurchaseAndExpenseColumns', status: 'Success' });
 
     const countRow = await db.prepare('SELECT COUNT(*) as cnt FROM Product').get() as any;
     if (!countRow || Number(countRow.cnt) === 0) {

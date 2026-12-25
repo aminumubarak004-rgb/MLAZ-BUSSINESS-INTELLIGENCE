@@ -4,6 +4,7 @@ interface ReceiptProps {
   saleId: string;
   saleType?: string;
   items: { name: string; quantity: number; price: number }[];
+  deliveryFee?: number;
   discount?: number;
   vatAmount?: number;
   amountPaid?: number;
@@ -17,6 +18,7 @@ export function Receipt({
   saleId,
   saleType = "Retail",
   items,
+  deliveryFee = 0,
   discount = 0,
   vatAmount = 0,
   amountPaid,
@@ -73,10 +75,16 @@ export function Receipt({
         </div>
         {items.map((item, idx) => (
           <div key={idx} className="flex justify-between mb-2 text-sm">
-            <span>{item.quantity} x {item.name}</span>
-            <span className="font-semibold">{fmt(item.quantity * item.price)}</span>
+            <span>{item.quantity > 0 ? `${item.quantity} x ` : ""}{item.name}</span>
+            <span className="font-semibold">{fmt(item.quantity > 0 ? item.quantity * item.price : item.price)}</span>
           </div>
         ))}
+        {deliveryFee > 0 && (
+          <div className="flex justify-between text-xs text-gray-700 mt-2">
+            <span>Delivery / Logistics Fee:</span>
+            <span className="font-semibold">{fmt(deliveryFee)}</span>
+          </div>
+        )}
         {discount > 0 && (
           <div className="flex justify-between text-xs text-gray-600 mt-2">
             <span>Trade Discount:</span>

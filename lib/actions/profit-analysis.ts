@@ -1,12 +1,14 @@
 "use server";
 
-import db from "@/lib/db";
+import db, { ensureSalesAndOrderColumns } from "@/lib/db";
 
 export async function getProfitAnalysisAction(monthStr?: string) {
   try {
-    let revenueQuery = "SELECT amount as total, createdAt FROM Sale WHERE status = 'Confirmed'";
-    let cogsQuery = "SELECT costPrice as total, createdAt FROM Sale WHERE status = 'Confirmed'";
-    let opexQuery = "SELECT amount as total, date as createdAt FROM Expense";
+    await ensureSalesAndOrderColumns();
+    const revenueQuery =
+      "SELECT (COALESCE(amount, 0) + CASE WHEN deliveryMode = 'AGENCY' THEN 0 ELSE COALESCE(deliveryFee, 0) END) as total, createdAt FROM Sale WHERE status = 'Confirmed'";
+    const cogsQuery = "SELECT costPrice as total, createdAt FROM Sale WHERE status = 'Confirmed'";
+    const opexQuery = "SELECT amount as total, date as createdAt FROM Expense";
     
     const salesData = await db.prepare(revenueQuery).all() as any[];
     const cogsData = await db.prepare(cogsQuery).all() as any[];
@@ -25,7 +27,9 @@ export async function getProfitAnalysisAction(monthStr?: string) {
     const netProfit = grossProfit - opex;
 
     // Monthly Chart Data (Jan-Dec)
-    const sales = await db.prepare("SELECT amount, profit, createdAt FROM Sale WHERE status = 'Confirmed'").all() as any[];
+    const sales = (await db
+      .prepare("SELECT amount, deliveryFee, deliveryMode, profit, createdAt FROM Sale WHERE status = 'Confirmed'")
+      .all()) as any[];
     
     const monthlyMap: Record<string, { revenue: number, profit: number }> = {};
     const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -43,8 +47,9 @@ export async function getProfitAnalysisAction(monthStr?: string) {
       const date = new Date(sale.createdAt);
       const label = `${months[date.getMonth()]} '${date.getFullYear().toString().slice(-2)}`;
       if (monthlyMap[label] !== undefined) {
-        monthlyMap[label].revenue += (sale.amount || 0);
-        monthlyMap[label].profit += (sale.profit || 0);
+        const deliv = sale.deliveryMode === "AGENCY" ? 0 : Math.max(0, Number(sale.deliveryFee) || 0);
+        monthlyMap[label].revenue += (Number(sale.amount) || 0) + deliv;
+        monthlyMap[label].profit += (Number(sale.profit) || 0);
       } else {
         // Only collect chart data for the last 6 months to avoid huge charts
         // But if they have older data, it just won't show in the 6-month chart

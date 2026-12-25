@@ -7,8 +7,10 @@ import { revalidatePath } from "next/cache";
 
 function normalizeOrderRow(o: any) {
   const netAmount = Number(o.totalAmount ?? o.amount) || 0;
-  const vatAmount = Number(o.vatAmount) || 0;
-  const totalInvoice = Math.round((netAmount + vatAmount) * 100) / 100;
+  const deliveryFee = Math.max(0, Number(o.deliveryFee) || 0);
+  const deliveryMode: "INCOME" | "AGENCY" = o.deliveryMode === "AGENCY" ? "AGENCY" : "INCOME";
+  const vatAmount = Math.max(0, Number(o.vatAmount) || 0);
+  const totalInvoice = Math.round((netAmount + deliveryFee + vatAmount) * 100) / 100;
   const amountPaid = Math.max(0, Number(o.amountPaid) || 0);
   const balanceDue = Math.max(0, Math.round((totalInvoice - amountPaid) * 100) / 100);
   const paymentStatus =
@@ -22,6 +24,8 @@ function normalizeOrderRow(o: any) {
     ...o,
     orderType: o.orderType === "Wholesale" ? "Wholesale" : "Retail",
     totalAmount: netAmount,
+    deliveryFee,
+    deliveryMode,
     discount: Number(o.discount) || 0,
     vatAmount,
     totalInvoice,
@@ -42,7 +46,7 @@ export async function getOrdersAction() {
         `
       SELECT o.id, o.customerId, c.name as customer, c.phone, c.type as customerType,
              o.orderType, o.productName, o.variantId, o.size, o.color, o.quantity,
-             o.amount as totalAmount, o.discount, o.vatAmount, o.amountPaid, o.paymentStatus,
+             o.amount as totalAmount, o.deliveryFee, o.deliveryMode, o.discount, o.vatAmount, o.amountPaid, o.paymentStatus,
              o.paymentMethod, o.status as orderStatus, o.dueDate, o.notes, o.createdAt as date
       FROM "Order" o
       LEFT JOIN Customer c ON o.customerId = c.id
@@ -68,6 +72,8 @@ export async function createOrderAction(formData: FormData) {
   const customerName = formData.get("customer")?.toString()?.trim() || "Walk-in Customer";
   const orderType = formData.get("orderType")?.toString() === "Wholesale" ? "Wholesale" : "Retail";
   const amount = parseFloat(formData.get("amount")?.toString() || "0") || 0;
+  const deliveryFee = Math.max(0, parseFloat(formData.get("deliveryFee")?.toString() || "0") || 0);
+  const deliveryMode: "INCOME" | "AGENCY" = formData.get("deliveryMode")?.toString() === "AGENCY" ? "AGENCY" : "INCOME";
   const discount = Math.max(0, parseFloat(formData.get("discount")?.toString() || "0") || 0);
   const vatAmount = Math.max(0, parseFloat(formData.get("vatAmount")?.toString() || "0") || 0);
   const requestedPaymentStatus = formData.get("paymentStatus")?.toString() || "Unpaid";
@@ -102,7 +108,7 @@ export async function createOrderAction(formData: FormData) {
   }
 
   const netAmount = Math.max(0, Math.round((amount - discount) * 100) / 100);
-  const totalInvoice = Math.round((netAmount + vatAmount) * 100) / 100;
+  const totalInvoice = Math.round((netAmount + deliveryFee + vatAmount) * 100) / 100;
 
   let resolvedAmountPaid = 0;
   if (requestedPaymentStatus === "Paid") {
@@ -136,9 +142,9 @@ export async function createOrderAction(formData: FormData) {
         `
       INSERT INTO "Order" (
         id, customerId, orderType, productName, variantId, size, color, quantity,
-        amount, discount, vatAmount, amountPaid, paymentStatus, paymentMethod, status, dueDate, notes, createdAt
+        amount, deliveryFee, deliveryMode, discount, vatAmount, amountPaid, paymentStatus, paymentMethod, status, dueDate, notes, createdAt
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `
       )
       .run(
@@ -151,6 +157,8 @@ export async function createOrderAction(formData: FormData) {
         color,
         quantity,
         netAmount,
+        deliveryFee,
+        deliveryMode,
         discount,
         vatAmount,
         resolvedAmountPaid,
@@ -295,16 +303,19 @@ async function processOrderToSale(orderId: string, userId = "system") {
 
   const qty = Math.max(1, Number(order.quantity) || 1);
   const netAmount = Number(order.amount) || 0;
+  const deliveryFee = Math.max(0, Number(order.deliveryFee) || 0);
+  const deliveryMode: "INCOME" | "AGENCY" = order.deliveryMode === "AGENCY" ? "AGENCY" : "INCOME";
   const discount = Number(order.discount) || 0;
-  const vatAmount = Number(order.vatAmount) || 0;
-  const totalInvoice = Math.round((netAmount + vatAmount) * 100) / 100;
+  const vatAmount = Math.max(0, Number(order.vatAmount) || 0);
+  const totalInvoice = Math.round((netAmount + deliveryFee + vatAmount) * 100) / 100;
   const amountPaid = Math.min(totalInvoice, Math.max(0, Number(order.amountPaid) || 0));
   const balance = Math.max(0, Math.round((totalInvoice - amountPaid) * 100) / 100);
   const salePaymentStatus = balance <= 0.01 ? "Paid" : amountPaid > 0 ? "Partial" : "Credit";
   const saleType = order.orderType === "Wholesale" ? "Wholesale" : "Retail";
 
   const costPrice = Math.round((Number(variantRecord.costPrice) || 0) * qty * 100) / 100;
-  const profit = Math.round((netAmount - costPrice) * 100) / 100;
+  const deliveryIncomeContribution = deliveryMode === "INCOME" ? deliveryFee : 0;
+  const profit = Math.round((netAmount + deliveryIncomeContribution - costPrice) * 100) / 100;
   const saleId = `TX-${orderId}-${randomUUID().slice(0, 4).toUpperCase()}`;
 
   await db
@@ -312,10 +323,10 @@ async function processOrderToSale(orderId: string, userId = "system") {
       `
     INSERT INTO Sale (
       id, userId, saleType, customerName, productName, variantId, size, color,
-      quantity, amount, discount, vatAmount, amountPaid, paymentStatus,
+      quantity, amount, deliveryFee, deliveryMode, discount, vatAmount, amountPaid, paymentStatus,
       costPrice, profit, paymentMethod, status, dueDate, notes, createdAt
     )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `
     )
     .run(
@@ -329,6 +340,8 @@ async function processOrderToSale(orderId: string, userId = "system") {
       order.color || "",
       qty,
       netAmount,
+      deliveryFee,
+      deliveryMode,
       discount,
       vatAmount,
       amountPaid,

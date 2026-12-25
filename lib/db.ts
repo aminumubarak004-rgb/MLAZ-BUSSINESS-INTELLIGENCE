@@ -103,6 +103,8 @@ export async function initDb() {
       color TEXT,
       quantity INTEGER DEFAULT 1,
       amount REAL NOT NULL,
+      deliveryFee REAL DEFAULT 0,
+      deliveryMode TEXT DEFAULT 'INCOME',
       discount REAL DEFAULT 0,
       vatAmount REAL DEFAULT 0,
       amountPaid REAL DEFAULT 0,
@@ -134,6 +136,8 @@ export async function initDb() {
       color TEXT,
       quantity INTEGER DEFAULT 1,
       amount REAL NOT NULL,
+      deliveryFee REAL DEFAULT 0,
+      deliveryMode TEXT DEFAULT 'INCOME',
       discount REAL DEFAULT 0,
       vatAmount REAL DEFAULT 0,
       amountPaid REAL,
@@ -163,6 +167,11 @@ export async function initDb() {
       costPerUnit REAL DEFAULT 0,
       reorderLevel REAL DEFAULT 0,
       supplier TEXT,
+      paymentStatus TEXT DEFAULT 'Paid',
+      amountPaid REAL,
+      paymentMethod TEXT DEFAULT 'Transfer',
+      dueDate DATETIME,
+      reference TEXT DEFAULT '',
       status TEXT DEFAULT 'In Stock',
       date DATETIME DEFAULT CURRENT_TIMESTAMP
     );
@@ -187,6 +196,11 @@ export async function initDb() {
       type TEXT DEFAULT 'Operating',
       category TEXT NOT NULL,
       amount REAL NOT NULL,
+      paymentStatus TEXT DEFAULT 'Paid',
+      amountPaid REAL,
+      paymentMethod TEXT DEFAULT 'Transfer',
+      vendor TEXT DEFAULT '',
+      dueDate DATETIME,
       description TEXT,
       date DATETIME DEFAULT CURRENT_TIMESTAMP
     );
@@ -351,12 +365,16 @@ export async function ensureSalesAndOrderColumns() {
   if (salesOrderColumnsInitialized) return;
   const alterCols = [
     "ALTER TABLE Sale ADD COLUMN saleType TEXT DEFAULT 'Retail'",
+    "ALTER TABLE Sale ADD COLUMN deliveryFee REAL DEFAULT 0",
+    "ALTER TABLE Sale ADD COLUMN deliveryMode TEXT DEFAULT 'INCOME'",
     "ALTER TABLE Sale ADD COLUMN vatAmount REAL DEFAULT 0",
     "ALTER TABLE Sale ADD COLUMN amountPaid REAL",
     "ALTER TABLE Sale ADD COLUMN paymentStatus TEXT DEFAULT 'Paid'",
     "ALTER TABLE Sale ADD COLUMN dueDate DATETIME",
     "ALTER TABLE Sale ADD COLUMN notes TEXT DEFAULT ''",
     'ALTER TABLE "Order" ADD COLUMN orderType TEXT DEFAULT \'Retail\'',
+    'ALTER TABLE "Order" ADD COLUMN deliveryFee REAL DEFAULT 0',
+    'ALTER TABLE "Order" ADD COLUMN deliveryMode TEXT DEFAULT \'INCOME\'',
     'ALTER TABLE "Order" ADD COLUMN vatAmount REAL DEFAULT 0',
     'ALTER TABLE "Order" ADD COLUMN amountPaid REAL DEFAULT 0',
     'ALTER TABLE "Order" ADD COLUMN paymentStatus TEXT DEFAULT \'Unpaid\'',
@@ -371,6 +389,32 @@ export async function ensureSalesAndOrderColumns() {
     }
   }
   salesOrderColumnsInitialized = true;
+}
+
+let purchaseExpenseColumnsInitialized = false;
+
+export async function ensurePurchaseAndExpenseColumns() {
+  if (purchaseExpenseColumnsInitialized) return;
+  const alterCols = [
+    "ALTER TABLE RawMaterial ADD COLUMN paymentStatus TEXT DEFAULT 'Paid'",
+    "ALTER TABLE RawMaterial ADD COLUMN amountPaid REAL",
+    "ALTER TABLE RawMaterial ADD COLUMN paymentMethod TEXT DEFAULT 'Transfer'",
+    "ALTER TABLE RawMaterial ADD COLUMN dueDate DATETIME",
+    "ALTER TABLE RawMaterial ADD COLUMN reference TEXT DEFAULT ''",
+    "ALTER TABLE Expense ADD COLUMN paymentStatus TEXT DEFAULT 'Paid'",
+    "ALTER TABLE Expense ADD COLUMN amountPaid REAL",
+    "ALTER TABLE Expense ADD COLUMN paymentMethod TEXT DEFAULT 'Transfer'",
+    "ALTER TABLE Expense ADD COLUMN vendor TEXT DEFAULT ''",
+    "ALTER TABLE Expense ADD COLUMN dueDate DATETIME",
+  ];
+  for (const sql of alterCols) {
+    try {
+      await db.prepare(sql).run();
+    } catch {
+      // Column already exists
+    }
+  }
+  purchaseExpenseColumnsInitialized = true;
 }
 
 // Export the db client directly

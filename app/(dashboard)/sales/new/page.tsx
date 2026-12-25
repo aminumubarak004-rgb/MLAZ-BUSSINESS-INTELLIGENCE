@@ -40,11 +40,14 @@ export default function RecordSalePage() {
 
   const [form, setForm] = useState({
     saleType: "Retail" as "Retail" | "Wholesale",
+    saleMode: "PRODUCT" as "PRODUCT" | "PRODUCT_AND_DELIVERY" | "DELIVERY_ONLY",
     variantId: "",
     customerId: "",
     quantity: 1,
     sellingPrice: 0,
     discount: 0,
+    deliveryFee: 0,
+    deliveryMode: "INCOME" as "INCOME" | "AGENCY",
     applyVat: false,
     paymentStatus: "Paid" as "Paid" | "Partial" | "Credit",
     amountPaid: 0,
@@ -56,11 +59,16 @@ export default function RecordSalePage() {
 
   const variant = products.find((p) => p.id === form.variantId);
   const customer = customers.find((c) => c.id === form.customerId);
+  const isDeliveryOnly = form.saleMode === "DELIVERY_ONLY";
+  const hasDelivery = form.saleMode === "PRODUCT_AND_DELIVERY" || isDeliveryOnly;
+  const effectiveDeliveryFee = hasDelivery ? Math.max(0, Number(form.deliveryFee) || 0) : 0;
 
-  const grossSubtotal = Math.max(0, form.quantity * form.sellingPrice);
-  const netRevenue = Math.max(0, grossSubtotal - (Number(form.discount) || 0));
-  const vatAmount = form.applyVat ? Math.round(netRevenue * 0.075 * 100) / 100 : 0;
-  const totalInvoice = Math.round((netRevenue + vatAmount) * 100) / 100;
+  const grossSubtotal = isDeliveryOnly ? 0 : Math.max(0, form.quantity * form.sellingPrice);
+  const netRevenue = isDeliveryOnly ? 0 : Math.max(0, grossSubtotal - (Number(form.discount) || 0));
+  const deliveryIncomeContribution = form.deliveryMode === "INCOME" ? effectiveDeliveryFee : 0;
+  const taxableBase = netRevenue + deliveryIncomeContribution;
+  const vatAmount = form.applyVat ? Math.round(taxableBase * 0.075 * 100) / 100 : 0;
+  const totalInvoice = Math.round((netRevenue + effectiveDeliveryFee + vatAmount) * 100) / 100;
   const effectivePaid =
     form.paymentStatus === "Paid"
       ? totalInvoice
@@ -69,9 +77,9 @@ export default function RecordSalePage() {
       : Math.min(totalInvoice, Math.max(0, Number(form.amountPaid) || 0));
   const balanceDue = Math.max(0, Math.round((totalInvoice - effectivePaid) * 100) / 100);
 
-  const unitCost = variant ? Number(variant.costPrice) || 0 : 0;
-  const estimatedCost = unitCost * form.quantity;
-  const estimatedProfit = netRevenue - estimatedCost;
+  const unitCost = !isDeliveryOnly && variant ? Number(variant.costPrice) || 0 : 0;
+  const estimatedCost = isDeliveryOnly ? 0 : unitCost * form.quantity;
+  const estimatedProfit = netRevenue + deliveryIncomeContribution - estimatedCost;
 
   const handleChannelSwitch = (channel: "Retail" | "Wholesale") => {
     const unitPrice = variant
@@ -94,21 +102,31 @@ export default function RecordSalePage() {
   };
 
   const handleConfirm = async () => {
-    if (!variant) {
+    if (!isDeliveryOnly && !variant) {
       alert("Please select a product variant.");
       return;
     }
+    if (isDeliveryOnly && effectiveDeliveryFee <= 0) {
+      alert("Please enter a valid Delivery Fee greater than ₦0.");
+      return;
+    }
+
     setIsSubmitting(true);
     const saleData = new FormData();
+    saleData.append("saleMode", form.saleMode);
     saleData.append("saleType", form.saleType);
-    saleData.append("product", variant.productName || "");
-    saleData.append("variantId", form.variantId);
-    saleData.append("size", variant.size || "");
-    saleData.append("color", variant.color || "");
+    saleData.append("product", isDeliveryOnly ? "Delivery & Logistics Service" : variant?.productName || "");
+    if (!isDeliveryOnly && variant) {
+      saleData.append("variantId", form.variantId);
+      saleData.append("size", variant.size || "");
+      saleData.append("color", variant.color || "");
+    }
     saleData.append("customer", customer?.name || "Walk-in Customer");
-    saleData.append("qty", form.quantity.toString());
+    saleData.append("qty", isDeliveryOnly ? "0" : form.quantity.toString());
     saleData.append("amount", grossSubtotal.toString());
-    saleData.append("discount", (Number(form.discount) || 0).toString());
+    saleData.append("deliveryFee", effectiveDeliveryFee.toString());
+    saleData.append("deliveryMode", form.deliveryMode);
+    saleData.append("discount", isDeliveryOnly ? "0" : (Number(form.discount) || 0).toString());
     saleData.append("vatAmount", vatAmount.toString());
     saleData.append("paymentStatus", form.paymentStatus);
     saleData.append("amountPaid", effectivePaid.toString());
@@ -122,11 +140,14 @@ export default function RecordSalePage() {
       setSuccessData({
         id: res.saleId,
         saleType: form.saleType,
-        product: variant.displayName,
+        saleMode: form.saleMode,
+        product: isDeliveryOnly ? "Delivery & Logistics Fee" : variant?.displayName || "",
         customer: customer?.name || "Walk-in Customer",
-        qty: form.quantity,
+        qty: isDeliveryOnly ? 0 : form.quantity,
         gross: grossSubtotal,
-        discount: Number(form.discount) || 0,
+        deliveryFee: effectiveDeliveryFee,
+        deliveryMode: form.deliveryMode,
+        discount: isDeliveryOnly ? 0 : Number(form.discount) || 0,
         vatAmount,
         amount: totalInvoice,
         amountPaid: effectivePaid,
@@ -167,9 +188,14 @@ export default function RecordSalePage() {
           <div class="row"><span>Channel:</span> <span>${successData.saleType}</span></div>
           <div class="divider"></div>
           <div class="row"><span>Customer:</span> <span>${successData.customer}</span></div>
-          <div class="row"><span>Product:</span> <span>${successData.product}</span></div>
-          <div class="row"><span>Quantity:</span> <span>${successData.qty}</span></div>
-          <div class="row"><span>Unit Price:</span> <span>${formatNaira(successData.gross / successData.qty)}</span></div>
+          ${
+            successData.saleMode !== "DELIVERY_ONLY"
+              ? `<div class="row"><span>Product:</span> <span>${successData.product}</span></div>
+                 <div class="row"><span>Quantity:</span> <span>${successData.qty}</span></div>
+                 <div class="row"><span>Unit Price:</span> <span>${formatNaira(successData.gross / Math.max(1, successData.qty))}</span></div>`
+              : `<div class="row"><span>Service:</span> <span>Delivery &amp; Logistics Only</span></div>`
+          }
+          ${successData.deliveryFee > 0 ? `<div class="row"><span>Delivery Fee (${successData.deliveryMode === "AGENCY" ? "Courier Escrow" : "Logistics Income"}):</span> <span>${formatNaira(successData.deliveryFee)}</span></div>` : ""}
           ${successData.discount > 0 ? `<div class="row"><span>Trade Discount:</span> <span>-${formatNaira(successData.discount)}</span></div>` : ""}
           ${successData.vatAmount > 0 ? `<div class="row"><span>Output VAT (7.5%):</span> <span>${formatNaira(successData.vatAmount)}</span></div>` : ""}
           <div class="divider"></div>
@@ -315,79 +341,155 @@ export default function RecordSalePage() {
 
           <div className="card">
             <div className="card-header">
-              <div style={{ fontWeight: 700, fontSize: "14px" }}>Product &amp; Pricing</div>
+              <div style={{ fontWeight: 700, fontSize: "14px" }}>Product, Delivery &amp; Pricing</div>
             </div>
             <div className="card-body" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
               <div>
-                <label className="label">Product Variant *</label>
-                <select
-                  className="select"
-                  value={form.variantId}
-                  onChange={(e) => {
-                    const p = products.find((x) => x.id === e.target.value);
-                    const unitPrice = p
-                      ? form.saleType === "Wholesale" && Number(p.wholesalePrice) > 0
-                        ? Number(p.wholesalePrice)
-                        : Number(p.price) || 0
-                      : 0;
-                    const minQty = p && form.saleType === "Wholesale" ? Math.max(1, Number(p.wholesaleMinQty ?? 6)) : 1;
-                    setForm({
-                      ...form,
-                      variantId: e.target.value,
-                      sellingPrice: unitPrice,
-                      quantity: minQty,
-                    });
-                  }}
-                >
-                  <option value="">Select product variant...</option>
-                  {products.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.displayName} — Retail: {formatNaira(p.price)}
-                      {Number(p.wholesalePrice) > 0 ? ` | Wholesale: ${formatNaira(p.wholesalePrice)}` : ""} ({p.stock} in stock)
-                    </option>
+                <label className="label">Transaction Scope (IFRS 15 Revenue / Delivery Recognition)</label>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8 }}>
+                  {[
+                    { id: "PRODUCT", label: "Shoe Only" },
+                    { id: "PRODUCT_AND_DELIVERY", label: "Shoe + Delivery Fee" },
+                    { id: "DELIVERY_ONLY", label: "Delivery Fee Only" },
+                  ].map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setForm({ ...form, saleMode: opt.id as any })}
+                      style={{
+                        padding: "9px 10px",
+                        borderRadius: 8,
+                        border: form.saleMode === opt.id ? "2px solid var(--color-accent)" : "1px solid var(--color-border)",
+                        background: form.saleMode === opt.id ? "var(--color-surface-warm)" : "transparent",
+                        fontWeight: 700,
+                        fontSize: 12.5,
+                        cursor: "pointer",
+                      }}
+                    >
+                      {opt.label}
+                    </button>
                   ))}
-                </select>
-                {variant && form.saleType === "Wholesale" && (
-                  <div style={{ fontSize: 12, color: "var(--color-accent)", marginTop: 6 }}>
-                    Wholesale MOQ: {variant.wholesaleMinQty ?? 6} pairs •{" "}
-                    {Number(variant.wholesalePrice) > 0
-                      ? `Wholesale Rate: ${formatNaira(variant.wholesalePrice)}/unit`
-                      : "Wholesale price not set yet — using retail rate (editable below)"}
-                  </div>
-                )}
+                </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <div>
-                  <label className="label">Quantity *</label>
-                  <input
-                    type="number"
-                    className="input"
-                    min={1}
-                    value={form.quantity}
-                    onChange={(e) => setForm({ ...form, quantity: Math.max(1, Number(e.target.value) || 1) })}
-                  />
+              {!isDeliveryOnly && (
+                <>
+                  <div>
+                    <label className="label">Product Variant *</label>
+                    <select
+                      className="select"
+                      value={form.variantId}
+                      onChange={(e) => {
+                        const p = products.find((x) => x.id === e.target.value);
+                        const unitPrice = p
+                          ? form.saleType === "Wholesale" && Number(p.wholesalePrice) > 0
+                            ? Number(p.wholesalePrice)
+                            : Number(p.price) || 0
+                          : 0;
+                        const minQty = p && form.saleType === "Wholesale" ? Math.max(1, Number(p.wholesaleMinQty ?? 6)) : 1;
+                        setForm({
+                          ...form,
+                          variantId: e.target.value,
+                          sellingPrice: unitPrice,
+                          quantity: minQty,
+                        });
+                      }}
+                    >
+                      <option value="">Select product variant...</option>
+                      {products.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.displayName} — Retail: {formatNaira(p.price)}
+                          {Number(p.wholesalePrice) > 0 ? ` | Wholesale: ${formatNaira(p.wholesalePrice)}` : ""} ({p.stock} in stock)
+                        </option>
+                      ))}
+                    </select>
+                    {variant && form.saleType === "Wholesale" && (
+                      <div style={{ fontSize: 12, color: "var(--color-accent)", marginTop: 6 }}>
+                        Wholesale MOQ: {variant.wholesaleMinQty ?? 6} pairs •{" "}
+                        {Number(variant.wholesalePrice) > 0
+                          ? `Wholesale Rate: ${formatNaira(variant.wholesalePrice)}/unit`
+                          : "Wholesale price not set yet — using retail rate (editable below)"}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <div>
+                      <label className="label">Quantity *</label>
+                      <input
+                        type="number"
+                        className="input"
+                        min={1}
+                        value={form.quantity}
+                        onChange={(e) => setForm({ ...form, quantity: Math.max(1, Number(e.target.value) || 1) })}
+                      />
+                    </div>
+                    <div>
+                      <label className="label">{form.saleType} Unit Price (₦) *</label>
+                      <input
+                        type="number"
+                        className="input"
+                        value={form.sellingPrice}
+                        onChange={(e) => setForm({ ...form, sellingPrice: Number(e.target.value) || 0 })}
+                      />
+                    </div>
+                    <div>
+                      <label className="label">Trade Discount (₦)</label>
+                      <input
+                        type="number"
+                        min={0}
+                        className="input"
+                        value={form.discount}
+                        onChange={(e) => setForm({ ...form, discount: Math.max(0, Number(e.target.value) || 0) })}
+                      />
+                    </div>
+                  </div>
+                </>
+              )}
+
+              {hasDelivery && (
+                <div
+                  style={{
+                    padding: 12,
+                    borderRadius: 8,
+                    background: "var(--color-surface-warm)",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 10,
+                  }}
+                >
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div>
+                      <label className="label">Customer Delivery Fee (₦) *</label>
+                      <input
+                        type="number"
+                        min={0}
+                        step="0.01"
+                        className="input"
+                        value={form.deliveryFee || ""}
+                        placeholder="5000"
+                        onChange={(e) => setForm({ ...form, deliveryFee: Math.max(0, Number(e.target.value) || 0) })}
+                      />
+                    </div>
+                    <div>
+                      <label className="label">IFRS 15 Delivery Treatment</label>
+                      <select
+                        className="select"
+                        value={form.deliveryMode}
+                        onChange={(e) => setForm({ ...form, deliveryMode: e.target.value as any })}
+                      >
+                        <option value="INCOME">Principal — Delivery Income (Revenue)</option>
+                        <option value="AGENCY">Agent — 3rd-Party Rider Escrow (Liability)</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div style={{ fontSize: 11.5, color: "var(--color-text-secondary)" }}>
+                    {form.deliveryMode === "INCOME"
+                      ? "IAS 1.32 & IFRS 15.B34: Customer delivery fee is recognised gross as Delivery Income; dispatch rider payment is recorded separately under Expenses -> Delivery / Logistics."
+                      : "IFRS 15.B34–B36 Agency Pass-Through: Delivery fee is held in Customer Delivery Escrow Payable (Balance Sheet Liability) until paid out to rider via Expenses -> 3rd-Party Delivery Escrow Payout."}
+                  </div>
                 </div>
-                <div>
-                  <label className="label">{form.saleType} Unit Price (₦) *</label>
-                  <input
-                    type="number"
-                    className="input"
-                    value={form.sellingPrice}
-                    onChange={(e) => setForm({ ...form, sellingPrice: Number(e.target.value) || 0 })}
-                  />
-                </div>
-                <div>
-                  <label className="label">Trade Discount (₦)</label>
-                  <input
-                    type="number"
-                    min={0}
-                    className="input"
-                    value={form.discount}
-                    onChange={(e) => setForm({ ...form, discount: Math.max(0, Number(e.target.value) || 0) })}
-                  />
-                </div>
-              </div>
+              )}
 
               <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, cursor: "pointer" }}>
                 <input
@@ -493,36 +595,55 @@ export default function RecordSalePage() {
             <div style={{ fontWeight: 700, fontSize: "14px" }}>Sale Summary ({form.saleType})</div>
           </div>
           <div className="card-body" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-            {variant ? (
+            {variant || isDeliveryOnly ? (
               <>
-                <div style={{ display: "flex", justifyContent: "space-between" }}>
-                  <span style={{ fontSize: "13px", color: "var(--color-text-secondary)" }}>Product</span>
-                  <span style={{ fontWeight: 600, textAlign: "right" }}>
-                    {variant.productName}
-                    <br />
-                    <span style={{ fontSize: "12px", color: "var(--color-text-muted)" }}>
-                      {variant.size} {variant.color} (Stock: {variant.stock})
+                {!isDeliveryOnly && variant ? (
+                  <div style={{ display: "flex", justifyContent: "space-between" }}>
+                    <span style={{ fontSize: "13px", color: "var(--color-text-secondary)" }}>Product</span>
+                    <span style={{ fontWeight: 600, textAlign: "right" }}>
+                      {variant.productName}
+                      <br />
+                      <span style={{ fontSize: "12px", color: "var(--color-text-muted)" }}>
+                        {variant.size} {variant.color} (Stock: {variant.stock})
+                      </span>
                     </span>
-                  </span>
-                </div>
+                  </div>
+                ) : (
+                  <div style={{ display: "flex", justifyContent: "space-between" }}>
+                    <span style={{ fontSize: "13px", color: "var(--color-text-secondary)" }}>Scope</span>
+                    <span style={{ fontWeight: 700 }}>Delivery / Logistics Service</span>
+                  </div>
+                )}
                 <div style={{ display: "flex", justifyContent: "space-between" }}>
                   <span style={{ fontSize: "13px", color: "var(--color-text-secondary)" }}>Customer</span>
                   <span style={{ fontWeight: 600 }}>{customer ? customer.name : "Walk-in"}</span>
                 </div>
-                <div style={{ display: "flex", justifyContent: "space-between" }}>
-                  <span style={{ fontSize: "13px", color: "var(--color-text-secondary)" }}>Gross ({form.quantity} pcs)</span>
-                  <span style={{ fontWeight: 600 }}>{formatNaira(grossSubtotal)}</span>
-                </div>
-                {form.discount > 0 && (
+                {!isDeliveryOnly && (
+                  <>
+                    <div style={{ display: "flex", justifyContent: "space-between" }}>
+                      <span style={{ fontSize: "13px", color: "var(--color-text-secondary)" }}>Gross ({form.quantity} pcs)</span>
+                      <span style={{ fontWeight: 600 }}>{formatNaira(grossSubtotal)}</span>
+                    </div>
+                    {form.discount > 0 && (
+                      <div style={{ display: "flex", justifyContent: "space-between" }}>
+                        <span style={{ fontSize: "13px", color: "var(--color-text-secondary)" }}>Trade Discount</span>
+                        <span style={{ color: "var(--color-error)" }}>-{formatNaira(form.discount)}</span>
+                      </div>
+                    )}
+                    <div style={{ display: "flex", justifyContent: "space-between" }}>
+                      <span style={{ fontSize: "13px", color: "var(--color-text-secondary)" }}>Product Revenue (IFRS 15)</span>
+                      <span style={{ fontWeight: 700 }}>{formatNaira(netRevenue)}</span>
+                    </div>
+                  </>
+                )}
+                {effectiveDeliveryFee > 0 && (
                   <div style={{ display: "flex", justifyContent: "space-between" }}>
-                    <span style={{ fontSize: "13px", color: "var(--color-text-secondary)" }}>Trade Discount</span>
-                    <span style={{ color: "var(--color-error)" }}>-{formatNaira(form.discount)}</span>
+                    <span style={{ fontSize: "13px", color: "var(--color-text-secondary)" }}>
+                      Delivery Fee ({form.deliveryMode === "AGENCY" ? "Escrow Liab." : "Income"})
+                    </span>
+                    <span style={{ fontWeight: 600 }}>{formatNaira(effectiveDeliveryFee)}</span>
                   </div>
                 )}
-                <div style={{ display: "flex", justifyContent: "space-between" }}>
-                  <span style={{ fontSize: "13px", color: "var(--color-text-secondary)" }}>Net Revenue (IFRS 15)</span>
-                  <span style={{ fontWeight: 700 }}>{formatNaira(netRevenue)}</span>
-                </div>
                 {vatAmount > 0 && (
                   <div style={{ display: "flex", justifyContent: "space-between" }}>
                     <span style={{ fontSize: "13px", color: "var(--color-text-secondary)" }}>Output VAT (7.5%)</span>
@@ -548,13 +669,13 @@ export default function RecordSalePage() {
                 )}
                 <div style={{ display: "flex", justifyContent: "space-between" }}>
                   <span style={{ fontSize: "13px", color: "var(--color-text-secondary)" }}>
-                    Gross Profit {unitCost === 0 ? "(COGS not set)" : ""}
+                    Est. Contribution {!isDeliveryOnly && unitCost === 0 ? "(COGS not set)" : ""}
                   </span>
                   <span style={{ fontWeight: 600, color: "var(--color-success)" }}>{formatNaira(estimatedProfit)}</span>
                 </div>
 
                 <button className="btn-accent" onClick={handleConfirm} style={{ padding: "12px", justifyContent: "center", marginTop: 12 }} disabled={isSubmitting}>
-                  <CheckCircle2 size={16} /> {isSubmitting ? "Processing..." : `Confirm ${form.saleType} Sale`}
+                  <CheckCircle2 size={16} /> {isSubmitting ? "Processing..." : isDeliveryOnly ? "Confirm Delivery Receipt" : `Confirm ${form.saleType} Sale`}
                 </button>
               </>
             ) : (

@@ -81,6 +81,9 @@ export function exportFinancialStatementsCSV(statements: any, scope: ExportState
     rows.push(["Current Liabilities", "", ""]);
     rows.push(["Trade Payables", "9", sofp.currentLiabilities.tradePayables.toFixed(2)]);
     rows.push(["Accrued Expenses & Other Payables", "9", sofp.currentLiabilities.accruedExpenses.toFixed(2)]);
+    if ((sofp.currentLiabilities.customerDeliveryEscrow || 0) > 0) {
+      rows.push(["Customer Delivery Escrow Payable (IAS 1.32 Agency)", "9", (sofp.currentLiabilities.customerDeliveryEscrow || 0).toFixed(2)]);
+    }
     rows.push(["Contract Liabilities (Customer Deposits)", "9", sofp.currentLiabilities.contractLiabilities.toFixed(2)]);
     rows.push(["Statutory Payables (VAT, PAYE, Pension)", "9", sofp.currentLiabilities.statutoryPayables.toFixed(2)]);
     rows.push(["Short-Term Borrowings", "9", sofp.currentLiabilities.shortTermBorrowings.toFixed(2)]);
@@ -98,6 +101,10 @@ export function exportFinancialStatementsCSV(statements: any, scope: ExportState
     rows.push(["STATEMENT OF PROFIT OR LOSS AND OTHER COMPREHENSIVE INCOME", "Note", "Amount (NGN)"]);
     rows.push(["Gross Revenue", "3", sopl.grossRevenue.toFixed(2)]);
     rows.push(["Less: Sales Discounts", "3", (-sopl.salesDiscounts).toFixed(2)]);
+    if ((sopl.deliveryIncome || 0) > 0) {
+      rows.push(["  Product Sales Revenue (Net)", "3", (sopl.productNetRevenue || 0).toFixed(2)]);
+      rows.push(["  Delivery & Logistics Fee Income (IFRS 15 Principal)", "3", (sopl.deliveryIncome || 0).toFixed(2)]);
+    }
     rows.push(["Net Revenue", "3", sopl.revenue.toFixed(2)]);
     rows.push(["Cost of Sales", "3", (-sopl.costOfSales).toFixed(2)]);
     rows.push(["Gross Profit", "", sopl.grossProfit.toFixed(2)]);
@@ -471,11 +478,22 @@ export function exportFinancialStatementsPDF(
 
           <tr class="sub-group"><td colspan="${comp ? 4 : 3}">Current Liabilities</td></tr>
           <tr>
-            <td class="indent">Trade and other payables</td>
+            <td class="indent">Trade and other payables (Suppliers: ${fmt(sofp.currentLiabilities.tradePayables)} • Accrued: ${fmt(sofp.currentLiabilities.accruedExpenses)})</td>
             <td class="note-col">9</td>
             <td class="num">${fmt(sofp.currentLiabilities.tradePayables + sofp.currentLiabilities.accruedExpenses)}</td>
             ${comp ? `<td class="num">${fmt(comp.currentLiabilities.tradePayables + comp.currentLiabilities.accruedExpenses)}</td>` : ""}
           </tr>
+          ${
+            (sofp.currentLiabilities.customerDeliveryEscrow || 0) > 0 ||
+            (comp?.currentLiabilities?.customerDeliveryEscrow || 0) > 0
+              ? `<tr>
+                  <td class="indent">Customer delivery escrow payable (3rd-party courier — IAS 1.32)</td>
+                  <td class="note-col">9</td>
+                  <td class="num">${fmt(sofp.currentLiabilities.customerDeliveryEscrow || 0)}</td>
+                  ${comp ? `<td class="num">${fmt(comp.currentLiabilities.customerDeliveryEscrow || 0)}</td>` : ""}
+                </tr>`
+              : ""
+          }
           <tr>
             <td class="indent">Contract liabilities (Customer deposits)</td>
             <td class="note-col">9</td>
@@ -543,6 +561,20 @@ export function exportFinancialStatementsPDF(
             <td class="note-col">3</td>
             <td class="num">${fmt(sopl.revenue)}</td>
           </tr>
+          ${
+            (sopl.deliveryIncome || 0) > 0
+              ? `<tr>
+                  <td class="indent">— Product Sales Revenue (Net)</td>
+                  <td></td>
+                  <td class="num">${fmt(sopl.productNetRevenue || 0)}</td>
+                </tr>
+                <tr>
+                  <td class="indent">— Delivery &amp; Logistics Fee Income (IFRS 15 Principal)</td>
+                  <td></td>
+                  <td class="num">${fmt(sopl.deliveryIncome || 0)}</td>
+                </tr>`
+              : ""
+          }
           <tr>
             <td>Cost of sales (Direct manufacturing &amp; factory overheads)</td>
             <td class="note-col">3</td>

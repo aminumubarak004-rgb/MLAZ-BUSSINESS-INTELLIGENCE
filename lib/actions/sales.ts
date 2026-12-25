@@ -8,8 +8,10 @@ import { seedHistoricalSalesInDb } from "@/lib/historical-sales-seed";
 
 function normalizeSaleRow(r: any) {
   const amount = Number(r.amount) || 0;
-  const vatAmount = Number(r.vatAmount) || 0;
-  const totalInvoice = Math.round((amount + vatAmount) * 100) / 100;
+  const deliveryFee = Math.max(0, Number(r.deliveryFee) || 0);
+  const deliveryMode: "INCOME" | "AGENCY" = r.deliveryMode === "AGENCY" ? "AGENCY" : "INCOME";
+  const vatAmount = Math.max(0, Number(r.vatAmount) || 0);
+  const totalInvoice = Math.round((amount + deliveryFee + vatAmount) * 100) / 100;
   const amountPaid =
     r.amountPaid !== null && r.amountPaid !== undefined
       ? Math.max(0, Number(r.amountPaid) || 0)
@@ -24,6 +26,8 @@ function normalizeSaleRow(r: any) {
     ...r,
     saleType: r.saleType === "Wholesale" ? "Wholesale" : "Retail",
     amount,
+    deliveryFee,
+    deliveryMode,
     discount: Number(r.discount) || 0,
     vatAmount,
     totalInvoice,
@@ -32,7 +36,7 @@ function normalizeSaleRow(r: any) {
     paymentStatus,
     costPrice: Number(r.costPrice) || 0,
     profit: Number(r.profit) || 0,
-    quantity: Number(r.quantity) || 1,
+    quantity: Number(r.quantity) ?? 0,
     dueDate: r.dueDate || null,
     notes: r.notes || "",
   };
@@ -56,14 +60,20 @@ export async function createSaleAction(formData: FormData) {
 
   await ensureSalesAndOrderColumns();
 
+  const saleMode = formData.get("saleMode")?.toString() || "PRODUCT"; // "PRODUCT" | "PRODUCT_AND_DELIVERY" | "DELIVERY_ONLY"
+  const isDeliveryOnly = saleMode === "DELIVERY_ONLY";
   const customerName = formData.get("customer")?.toString()?.trim() || "Walk-in Customer";
-  const productName = formData.get("product")?.toString();
-  const variantId = formData.get("variantId")?.toString();
-  const size = formData.get("size")?.toString() || "";
-  const color = formData.get("color")?.toString() || "";
-  const quantity = Math.max(1, parseInt(formData.get("qty")?.toString() || "1", 10) || 1);
-  const amount = parseFloat(formData.get("amount")?.toString() || "0") || 0;
-  const discount = Math.max(0, parseFloat(formData.get("discount")?.toString() || "0") || 0);
+  const productName = isDeliveryOnly
+    ? formData.get("product")?.toString()?.trim() || "Delivery & Logistics Service"
+    : formData.get("product")?.toString();
+  const variantId = isDeliveryOnly ? null : formData.get("variantId")?.toString() || null;
+  const size = isDeliveryOnly ? "" : formData.get("size")?.toString() || "";
+  const color = isDeliveryOnly ? "" : formData.get("color")?.toString() || "";
+  const quantity = isDeliveryOnly ? 0 : Math.max(1, parseInt(formData.get("qty")?.toString() || "1", 10) || 1);
+  const amount = isDeliveryOnly ? 0 : parseFloat(formData.get("amount")?.toString() || "0") || 0;
+  const deliveryFee = Math.max(0, parseFloat(formData.get("deliveryFee")?.toString() || "0") || 0);
+  const deliveryMode: "INCOME" | "AGENCY" = formData.get("deliveryMode")?.toString() === "AGENCY" ? "AGENCY" : "INCOME";
+  const discount = isDeliveryOnly ? 0 : Math.max(0, parseFloat(formData.get("discount")?.toString() || "0") || 0);
   const vatAmount = Math.max(0, parseFloat(formData.get("vatAmount")?.toString() || "0") || 0);
   const saleType = formData.get("saleType")?.toString() === "Wholesale" ? "Wholesale" : "Retail";
   const requestedPaymentStatus = formData.get("paymentStatus")?.toString();
@@ -76,30 +86,37 @@ export async function createSaleAction(formData: FormData) {
   const createdAt = dateStr ? new Date(dateStr).toISOString() : new Date().toISOString();
   const dueDate = dueDateStr ? new Date(dueDateStr).toISOString() : null;
 
-  if (!customerName || !productName || amount <= 0 || !variantId) {
+  if (isDeliveryOnly) {
+    if (!customerName || deliveryFee <= 0) {
+      return { success: false as const, error: "Customer name and Delivery Fee (> ₦0) are required for delivery-only receipts." };
+    }
+  } else if (!customerName || !productName || amount <= 0 || !variantId) {
     return { success: false as const, error: "Missing required fields (customer, product variant, or amount)." };
   }
 
-  // Check variant stock
-  const variantRecord = (await db
-    .prepare("SELECT id, stock, costPrice FROM ProductVariant WHERE id = ?")
-    .get(variantId)) as any;
-  if (!variantRecord) {
-    return { success: false as const, error: "Product variant not found" };
-  }
-  if (Number(variantRecord.stock) < quantity) {
-    return { success: false as const, error: `Low stock: Only ${variantRecord.stock} unit(s) available.` };
+  let variantRecord: any = null;
+  if (!isDeliveryOnly && variantId) {
+    variantRecord = (await db
+      .prepare("SELECT id, stock, costPrice FROM ProductVariant WHERE id = ?")
+      .get(variantId)) as any;
+    if (!variantRecord) {
+      return { success: false as const, error: "Product variant not found" };
+    }
+    if (Number(variantRecord.stock) < quantity) {
+      return { success: false as const, error: `Low stock: Only ${variantRecord.stock} unit(s) available.` };
+    }
   }
 
-  const saleId = `TX-${randomUUID().slice(0, 8).toUpperCase()}`;
+  const saleId = `${isDeliveryOnly ? "DLV" : "TX"}-${randomUUID().slice(0, 8).toUpperCase()}`;
 
   try {
-    const unitCost = Number(variantRecord.costPrice) || 0;
-    const totalCostPrice = Math.round(unitCost * quantity * 100) / 100;
-    // Net Revenue (IFRS 15.47: ex-VAT, net of trade discounts)
-    const netRevenue = Math.max(0, Math.round((amount - discount) * 100) / 100);
-    const totalInvoice = Math.round((netRevenue + vatAmount) * 100) / 100;
-    const profit = Math.round((netRevenue - totalCostPrice) * 100) / 100;
+    const unitCost = variantRecord ? Number(variantRecord.costPrice) || 0 : 0;
+    const totalCostPrice = isDeliveryOnly ? 0 : Math.round(unitCost * quantity * 100) / 100;
+    // Net Product Revenue (IFRS 15.47: ex-VAT, net of trade discounts)
+    const netRevenue = isDeliveryOnly ? 0 : Math.max(0, Math.round((amount - discount) * 100) / 100);
+    const totalInvoice = Math.round((netRevenue + deliveryFee + vatAmount) * 100) / 100;
+    const deliveryIncomeContribution = deliveryMode === "INCOME" ? deliveryFee : 0;
+    const profit = Math.round((netRevenue + deliveryIncomeContribution - totalCostPrice) * 100) / 100;
 
     let resolvedAmountPaid = totalInvoice;
     if (requestedPaymentStatus === "Credit") {
@@ -121,10 +138,10 @@ export async function createSaleAction(formData: FormData) {
       .prepare(
         `INSERT INTO Sale (
           id, userId, saleType, customerName, productName, variantId, size, color,
-          quantity, amount, discount, vatAmount, amountPaid, paymentStatus,
+          quantity, amount, deliveryFee, deliveryMode, discount, vatAmount, amountPaid, paymentStatus,
           costPrice, profit, paymentMethod, status, dueDate, notes, createdAt
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         saleId,
@@ -137,6 +154,8 @@ export async function createSaleAction(formData: FormData) {
         color,
         quantity,
         netRevenue,
+        deliveryFee,
+        deliveryMode,
         discount,
         vatAmount,
         resolvedAmountPaid,
@@ -150,8 +169,10 @@ export async function createSaleAction(formData: FormData) {
         createdAt
       );
 
-    // Deduct variant stock (IAS 2)
-    await db.prepare("UPDATE ProductVariant SET stock = stock - ? WHERE id = ?").run(quantity, variantRecord.id);
+    // Deduct variant stock (IAS 2) only for product sales
+    if (!isDeliveryOnly && variantRecord) {
+      await db.prepare("UPDATE ProductVariant SET stock = stock - ? WHERE id = ?").run(quantity, variantRecord.id);
+    }
 
     // Update or create customer (tagging Wholesale customers automatically)
     const customer = (await db.prepare("SELECT id, type FROM Customer WHERE name = ?").get(customerName)) as any;
@@ -211,7 +232,10 @@ export async function confirmSaleAction(id: string) {
     const existing = (await db.prepare("SELECT * FROM Sale WHERE id = ?").get(id)) as any;
     if (!existing) return { success: false as const, error: "Sale not found" };
 
-    const totalInvoice = (Number(existing.amount) || 0) + (Number(existing.vatAmount) || 0);
+    const totalInvoice =
+      (Number(existing.amount) || 0) +
+      Math.max(0, Number(existing.deliveryFee) || 0) +
+      Math.max(0, Number(existing.vatAmount) || 0);
     // Preserve Credit/Partial tracking if explicitly recorded as Credit, otherwise settle legacy Pending sale
     if (existing.paymentStatus === "Credit" || existing.paymentStatus === "Partial") {
       await db.prepare("UPDATE Sale SET status = 'Confirmed' WHERE id = ?").run(id);
