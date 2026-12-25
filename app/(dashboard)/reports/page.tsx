@@ -71,7 +71,12 @@ export default function ReportsPage() {
   const filteredOrders = filterByDate(orders, "date");
   const filteredRawMaterials = filterByDate(rawMaterials, "date");
 
-  const totalSalesRevenue = filteredSales.reduce((acc, s) => acc + (s.amount || 0), 0);
+  const getSalePrincipalDelivery = (s: any) =>
+    s?.deliveryMode === "AGENCY" ? 0 : Math.max(0, Number(s?.deliveryFee) || 0);
+  const totalSalesRevenue = filteredSales.reduce(
+    (acc, s) => acc + (Number(s.amount) || 0) + getSalePrincipalDelivery(s),
+    0
+  );
   const totalCOGS = filteredSales.reduce((acc, s) => acc + (s.costPrice || 0), 0);
   const totalSalesProfit = totalSalesRevenue - totalCOGS; 
   
@@ -162,8 +167,22 @@ export default function ReportsPage() {
     let filename = `${type.toLowerCase().replace(/\s+/g, "_")}_report.csv`;
 
     if (type.includes("Sales")) {
-      rows.push(["Transaction ID", "Customer", "Product", "Variant", "Quantity", "Amount", "Profit", "Payment Method", "Date"]);
-      filteredSales.forEach((s: any) => rows.push([s.id, s.customerName, s.productName, s.size ? `${s.size} ${s.color}` : "-", s.quantity.toString(), s.amount.toString(), s.profit?.toString() || "0", s.paymentMethod, s.createdAt]));
+      rows.push(["Transaction ID", "Customer", "Product", "Variant", "Quantity", "Product Amount", "Delivery Fee", "Total Invoice", "Profit", "Payment Method", "Date"]);
+      filteredSales.forEach((s: any) =>
+        rows.push([
+          s.id,
+          s.customerName,
+          s.productName,
+          s.size ? `${s.size} ${s.color}` : "-",
+          (s.quantity ?? 0).toString(),
+          (s.amount || 0).toString(),
+          (s.deliveryFee || 0).toString(),
+          (s.totalInvoice ?? s.amount ?? 0).toString(),
+          s.profit?.toString() || "0",
+          s.paymentMethod,
+          s.createdAt,
+        ])
+      );
     } else if (type.includes("Inventory")) {
       rows.push(["Product ID", "Product Name", "Price", "Total Stock Units", "Valuation"]);
       products.forEach(p => {
@@ -217,9 +236,19 @@ export default function ReportsPage() {
       const cogsByProduct: Record<string, number> = {};
       
       filteredSales.forEach((s: any) => {
-        const prod = s.productName || "Unknown Product";
-        revByProduct[prod] = (revByProduct[prod] || 0) + (s.amount || 0);
-        cogsByProduct[prod] = (cogsByProduct[prod] || 0) + (s.costPrice || 0);
+        if ((Number(s.amount) || 0) > 0) {
+          const prod = s.productName || "Unknown Product";
+          revByProduct[prod] = (revByProduct[prod] || 0) + (Number(s.amount) || 0);
+        }
+        const delivIncome = getSalePrincipalDelivery(s);
+        if (delivIncome > 0) {
+          revByProduct["Delivery & Logistics Fee Income (IFRS 15)"] =
+            (revByProduct["Delivery & Logistics Fee Income (IFRS 15)"] || 0) + delivIncome;
+        }
+        if ((Number(s.costPrice) || 0) > 0) {
+          const prod = s.productName || "Unknown Product";
+          cogsByProduct[prod] = (cogsByProduct[prod] || 0) + (Number(s.costPrice) || 0);
+        }
       });
 
       // Group expenses by category

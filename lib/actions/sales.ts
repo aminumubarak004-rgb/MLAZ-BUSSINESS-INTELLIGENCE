@@ -288,6 +288,8 @@ export async function updateSaleAction(id: string, formData: FormData) {
   const dateStr = formData.get("date")?.toString();
   const dueDateStr = formData.get("dueDate")?.toString();
   const notes = formData.get("notes")?.toString();
+  const deliveryFeeRaw = formData.get("deliveryFee")?.toString();
+  const deliveryModeRaw = formData.get("deliveryMode")?.toString();
 
   try {
     const existing = (await db.prepare("SELECT * FROM Sale WHERE id = ?").get(id)) as any;
@@ -300,12 +302,47 @@ export async function updateSaleAction(id: string, formData: FormData) {
     const newDate = dateStr ? new Date(dateStr).toISOString() : existing.createdAt;
     const newDueDate = dueDateStr !== undefined ? (dueDateStr ? new Date(dueDateStr).toISOString() : null) : existing.dueDate;
     const newNotes = notes !== undefined ? notes : existing.notes || "";
+    const newDeliveryFee =
+      deliveryFeeRaw !== undefined ? Math.max(0, parseFloat(deliveryFeeRaw) || 0) : Math.max(0, Number(existing.deliveryFee) || 0);
+    const newDeliveryMode: "INCOME" | "AGENCY" =
+      deliveryModeRaw === "AGENCY" || deliveryModeRaw === "INCOME"
+        ? deliveryModeRaw
+        : existing.deliveryMode === "AGENCY"
+        ? "AGENCY"
+        : "INCOME";
+
+    const netRevenue = Number(existing.amount) || 0;
+    const vatAmount = Math.max(0, Number(existing.vatAmount) || 0);
+    const totalCostPrice = Number(existing.costPrice) || 0;
+    const totalInvoice = Math.round((netRevenue + newDeliveryFee + vatAmount) * 100) / 100;
+    const deliveryIncomeContribution = newDeliveryMode === "INCOME" ? newDeliveryFee : 0;
+    const profit = Math.round((netRevenue + deliveryIncomeContribution - totalCostPrice) * 100) / 100;
+    const prevPaid =
+      existing.amountPaid !== null && existing.amountPaid !== undefined
+        ? Math.min(totalInvoice, Math.max(0, Number(existing.amountPaid) || 0))
+        : totalInvoice;
+    const balance = Math.max(0, Math.round((totalInvoice - prevPaid) * 100) / 100);
+    const nextPayStatus = balance <= 0.01 ? "Paid" : prevPaid > 0 ? "Partial" : "Credit";
 
     await db
       .prepare(
-        "UPDATE Sale SET customerName = ?, saleType = ?, paymentMethod = ?, status = ?, createdAt = ?, dueDate = ?, notes = ? WHERE id = ?"
+        "UPDATE Sale SET customerName = ?, saleType = ?, paymentMethod = ?, status = ?, createdAt = ?, dueDate = ?, notes = ?, deliveryFee = ?, deliveryMode = ?, profit = ?, amountPaid = ?, paymentStatus = ? WHERE id = ?"
       )
-      .run(newCustomer, newSaleType, newPayment, newStatus, newDate, newDueDate, newNotes, id);
+      .run(
+        newCustomer,
+        newSaleType,
+        newPayment,
+        newStatus,
+        newDate,
+        newDueDate,
+        newNotes,
+        newDeliveryFee,
+        newDeliveryMode,
+        profit,
+        prevPaid,
+        nextPayStatus,
+        id
+      );
 
     revalidatePath("/", "layout");
     return { success: true as const };

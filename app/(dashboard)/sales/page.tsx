@@ -977,6 +977,26 @@ export default function SalesPage() {
                   </select>
                 </div>
               </div>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                <div>
+                  <label className="label">Customer Delivery Fee (₦)</label>
+                  <input
+                    name="deliveryFee"
+                    className="input"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    defaultValue={selectedSale.deliveryFee || 0}
+                  />
+                </div>
+                <div>
+                  <label className="label">Delivery Treatment</label>
+                  <select name="deliveryMode" className="select" defaultValue={selectedSale.deliveryMode || "INCOME"}>
+                    <option value="INCOME">Principal (Delivery Income)</option>
+                    <option value="AGENCY">Agent Escrow (3rd-Party Rider)</option>
+                  </select>
+                </div>
+              </div>
               <div>
                 <label className="label">Date</label>
                 <input
