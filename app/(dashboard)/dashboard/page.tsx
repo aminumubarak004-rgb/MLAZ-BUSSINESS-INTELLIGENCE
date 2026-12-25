@@ -5,6 +5,10 @@ import {
   BarChart3,
   AlertTriangle,
   Activity,
+  Building2,
+  Landmark,
+  Scale,
+  CalendarRange,
 } from "lucide-react";
 import NairaIcon from "@/components/ui/NairaIcon";
 import KPICard from "@/components/dashboard/KPICard";
@@ -20,6 +24,7 @@ import RecentSalesTable from "@/components/dashboard/RecentSalesTable";
 import { formatDate } from "@/lib/utils";
 import Link from "next/link";
 import { getDashboardStatsAction } from "@/lib/actions/dashboard";
+import { getSession } from "@/lib/auth";
 import MonthFilter from "@/components/dashboard/MonthFilter";
 
 export const dynamic = 'force-dynamic';
@@ -35,7 +40,13 @@ export default async function DashboardPage({
   
   const monthStr = searchParams?.month || "";
 
-  const res = await getDashboardStatsAction(monthStr);
+  const [res, session] = await Promise.all([
+    getDashboardStatsAction(monthStr),
+    getSession(),
+  ]);
+  const userRole = session?.role || "SALES_REP";
+  const canAccessFinance = userRole === "ADMIN" || userRole === "STORE_MANAGER";
+  const isAdmin = userRole === "ADMIN";
   const stats = res.success ? res.stats : {
     totalRevenue: 0,
     totalProfit: 0,
@@ -63,13 +74,13 @@ export default async function DashboardPage({
   return (
     <div style={{ animation: "fade-in 0.3s ease-out" }}>
       {/* ── Page Header ── */}
-      <div style={{ marginBottom: 24 }}>
+      <div style={{ marginBottom: 20 }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 12 }}>
           <div>
             <h1 className="page-title">Dashboard</h1>
             <p className="page-subtitle">{monthStr ? `Viewing data for ${new Date(monthStr + "-01").toLocaleDateString("en-NG", { month: "long", year: "numeric" })}` : `${today} — Business overview at a glance`}</p>
           </div>
-          <div style={{ display: "flex", gap: 10, alignItems: "flex-end" }}>
+          <div style={{ display: "flex", gap: 10, alignItems: "flex-end", flexWrap: "wrap" }}>
             <MonthFilter />
             <Link href="/sales/new" className="btn-accent btn-sm" id="quick-add-sale-btn">
               + Record Sale
@@ -80,6 +91,112 @@ export default async function DashboardPage({
           </div>
         </div>
       </div>
+
+      {/* ── Nigerian IFRS & Accounting Standards Quick Access ── */}
+      {canAccessFinance && (
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))",
+            gap: 12,
+            marginBottom: 20,
+          }}
+        >
+          <Link
+            href="/fixed-assets"
+            className="card"
+            style={{
+              padding: "12px 14px",
+              textDecoration: "none",
+              display: "flex",
+              alignItems: "center",
+              gap: 10,
+              borderLeft: "3px solid var(--color-brand)",
+            }}
+          >
+            <Building2 size={18} style={{ color: "var(--color-brand)", flexShrink: 0 }} />
+            <div>
+              <div style={{ fontWeight: 700, fontSize: 13, color: "var(--color-text-primary)" }}>
+                Fixed Assets (PPE)
+              </div>
+              <div style={{ fontSize: 11.5, color: "var(--color-text-muted)" }}>
+                Purchases, Disposals &amp; IAS 16
+              </div>
+            </div>
+          </Link>
+
+          <Link
+            href="/capital-funding"
+            className="card"
+            style={{
+              padding: "12px 14px",
+              textDecoration: "none",
+              display: "flex",
+              alignItems: "center",
+              gap: 10,
+              borderLeft: "3px solid var(--color-success)",
+            }}
+          >
+            <Landmark size={18} style={{ color: "var(--color-success)", flexShrink: 0 }} />
+            <div>
+              <div style={{ fontWeight: 700, fontSize: 13, color: "var(--color-text-primary)" }}>
+                Investments, Grants &amp; Loans
+              </div>
+              <div style={{ fontSize: 11.5, color: "var(--color-text-muted)" }}>
+                IAS 20, IAS 32, Capital &amp; Loans
+              </div>
+            </div>
+          </Link>
+
+          {isAdmin && (
+            <Link
+              href="/financial-statements"
+              className="card"
+              style={{
+                padding: "12px 14px",
+                textDecoration: "none",
+                display: "flex",
+                alignItems: "center",
+                gap: 10,
+                borderLeft: "3px solid var(--color-accent)",
+              }}
+            >
+              <Scale size={18} style={{ color: "var(--color-accent)", flexShrink: 0 }} />
+              <div>
+                <div style={{ fontWeight: 700, fontSize: 13, color: "var(--color-text-primary)" }}>
+                  Financial Statements (NTA 2025)
+                </div>
+                <div style={{ fontSize: 11.5, color: "var(--color-text-muted)" }}>
+                  SOFP, P&amp;L, Equity, Cash Flows &amp; Tax
+                </div>
+              </div>
+            </Link>
+          )}
+
+          <Link
+            href="/monthly-ledger"
+            className="card"
+            style={{
+              padding: "12px 14px",
+              textDecoration: "none",
+              display: "flex",
+              alignItems: "center",
+              gap: 10,
+              borderLeft: "3px solid #9C5A35",
+            }}
+          >
+            <CalendarRange size={18} style={{ color: "#9C5A35", flexShrink: 0 }} />
+            <div>
+              <div style={{ fontWeight: 700, fontSize: 13, color: "var(--color-text-primary)" }}>
+                Monthly Production &amp; Sales
+              </div>
+              <div style={{ fontSize: 11.5, color: "var(--color-text-muted)" }}>
+                10 Categories &amp; Shoe Styles
+              </div>
+            </div>
+          </Link>
+        </div>
+      )}
 
       {/* ── Low Stock Alert Banner ── */}
       {stats.lowStockCount > 0 && (

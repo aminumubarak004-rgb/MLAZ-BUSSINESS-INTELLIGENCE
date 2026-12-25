@@ -244,7 +244,7 @@ export default function FixedAssetsPage() {
           <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
             <h1 className="page-title">Fixed Assets &amp; Disposals (PPE)</h1>
             <span className="badge-brand">IAS 16 / IAS 38</span>
-            <span className="badge-accent">Nigerian CITA Capital Allowances</span>
+            <span className="badge-accent">NTA 2025 Straight-Line Capital Allowances</span>
           </div>
           <p className="page-subtitle" style={{ marginTop: 4 }}>
             Record asset purchases, depreciation, revaluations, and disposals — automatically posted to Statement of
@@ -328,13 +328,13 @@ export default function FixedAssetsPage() {
 
         <div className="card" style={{ padding: "14px 16px" }}>
           <div style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", color: "var(--color-text-muted)" }}>
-            FIRS CITA Allowances
+            NTA 2025 Capital Allowances
           </div>
           <div style={{ fontSize: 20, fontWeight: 800, color: "var(--color-success)", marginTop: 4 }} className="font-tabular">
             {fmt(summary.citaTotal)}
           </div>
           <div style={{ fontSize: 11.5, color: "var(--color-text-secondary)", marginTop: 2 }}>
-            2nd Schedule Tax Relief
+            Straight-Line Relief (1% Retention)
           </div>
         </div>
       </div>
@@ -356,11 +356,11 @@ export default function FixedAssetsPage() {
       >
         <Info size={16} style={{ color: "var(--color-accent)", flexShrink: 0 }} />
         <div>
-          <strong>Nigerian IFRS &amp; CAMA 2020 Double-Entry Automation:</strong>{" "}
+          <strong>Nigerian IFRS, CAMA 2020 &amp; NTA 2025 Automation:</strong>{" "}
           <span>Purchases post to Non-Current Assets + Cash/Borrowings/Payables/Equity (IAS 16 &amp; IAS 7).</span>{" "}
           <span>
             Disposals derecognise Cost &amp; Accumulated Depreciation, post Gain/(Loss) to Profit or Loss (IAS 16.68),
-            transfer Revaluation Surplus to Retained Earnings (IAS 16.41), and compute CITA Balancing Allowance/Charge.
+            transfer Revaluation Surplus to Retained Earnings (IAS 16.41), and compute NTA 2025 Balancing Allowance/Charge.
           </span>
         </div>
       </div>
@@ -766,7 +766,7 @@ export default function FixedAssetsPage() {
                   • <strong>{getFundingCreditAccount(formPaymentStatus)}</strong>
                 </div>
                 <div>
-                  • <strong>FIRS CITA 2nd Schedule:</strong> {formCita.citaClass}
+                  • <strong>NTA 2025 Capital Allowance:</strong> {formCita.citaClass}
                   {isLandCategory ? " • Freehold Land is NOT depreciated under IAS 16.58." : ""}
                 </div>
               </div>
@@ -943,7 +943,7 @@ export default function FixedAssetsPage() {
                   </div>
                   {disposalPreview.balancingAdj !== 0 && (
                     <div style={{ marginTop: 6, fontSize: 11.5, color: "var(--color-text-secondary)" }}>
-                      • <strong>FIRS CITA Balancing {disposalPreview.balancingAdj > 0 ? "Allowance (Tax Relief)" : "Charge (Taxable)"}:</strong>{" "}
+                      • <strong>NTA 2025 Balancing {disposalPreview.balancingAdj > 0 ? "Allowance (Tax Relief)" : "Charge (Taxable)"}:</strong>{" "}
                       {fmt(Math.abs(disposalPreview.balancingAdj))}
                     </div>
                   )}

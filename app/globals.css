@@ -170,7 +170,7 @@
     overflow-x: hidden;
   }
   .sidebar-item {
-    @apply flex items-center gap-3 px-4 py-2.5 rounded-lg mx-2 my-0.5 text-sm font-medium cursor-pointer transition-all duration-150;
+    @apply flex items-center gap-2.5 px-3.5 py-1.5 rounded-lg mx-2 my-0.5 text-[13px] font-medium cursor-pointer transition-all duration-150;
     color: var(--sidebar-text);
   }
   .sidebar-item:hover {
@@ -186,7 +186,7 @@
     color: var(--color-accent-light);
   }
   .sidebar-section-label {
-    @apply text-xs font-semibold uppercase tracking-widest px-6 pt-5 pb-1.5;
+    @apply text-[11px] font-semibold uppercase tracking-widest px-5 pt-3 pb-1;
     color: var(--sidebar-icon);
   }
 
